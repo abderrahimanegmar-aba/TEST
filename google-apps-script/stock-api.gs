@@ -14,7 +14,7 @@
  * Permissions (admin-api.gs › ADMIN_PERMS): sales, sales_all, stock_view, stock_edit, products — ticked per account by the admin.
  */
 
-var STOCK_ACTIONS = ['catalog', 'stock_view', 'products_save', 'stock_move', 'sale_add', 'sales_list', 'sale_cancel', 'moves_list'];
+var STOCK_ACTIONS = ['return_stock', 'catalog', 'stock_view', 'products_save', 'stock_move', 'sale_add', 'sales_list', 'sale_cancel', 'moves_list'];
 var STOCK_LOCS = { depot: 'المستودع', shop: 'المحل', van: 'السيارة' };
 var STOCK_LOC_COL = { depot: 7, shop: 8, van: 9 }; // G, H, I in « Products »
 var STOCK_SHEETS = {
@@ -47,6 +47,7 @@ function stockApi_(d, auth) {
     if (d.action === 'stock_move') return stockMove_(d, auth);
     if (d.action === 'sale_add') return stockSaleAdd_(d, caps, auth);
     if (d.action === 'sale_cancel') return stockSaleCancel_(d, caps, auth);
+    if (d.action === 'return_stock') return stockReturnApi_(d);
   } finally {
     lock.releaseLock();
   }
@@ -334,39 +335,86 @@ function stockMatch_(text, products) {
  * Called by adminUpdate_ (admin-api.gs) inside its lock when an order's status changes.
  * r = the order row (A..P), status = its new status. Returns { cell, note } for column P / the history, or null.
  */
-/** Returned parcel scanned in the panel › المرتجعات: its items go back into the depot (once). */
-function stockReturnIn_(r, at) {
-  var state = {};
-  try { state = JSON.parse(r[ADMIN_COL.stock - 1] || '{}') || {}; } catch (err) { state = {}; }
-  if (state.state !== 'out') return { cell: '', note: state.state === 'back' ? 'المخزون أُرجع من قبل' : 'لم يُخصم من المخزون عند الشحن، فلم يُضف شيء' };
-  var orderId = String(r[ADMIN_COL.id - 1] || '');
-  var prods = stockProducts_();
-  var back = [];
-  (state.items || []).forEach(function (it) {
-    var pp = stockFind_(prods, it.id);
-    if (!pp) return;
-    stockApply_(pp, 'depot', it.qty);
-    stockLog_('مرتجع مستلم', pp, it.qty, '', 'depot', 'الموقع', orderId, 'مرتجع');
-    back.push(pp.name + ' × ' + it.qty);
+/**
+ * Returned parcels (panel › المرتجعات) go back into the SHOP (المحل) when they are scanned.
+ * list = [{ name, qty, sd }] → products of « Products » (bundles and online names as for orders).
+ */
+function stockReturnItems_(list, products) {
+  var items = [], missing = [];
+  (list || []).forEach(function (x) {
+    var qty = Math.max(1, stockInt_(x.qty) || 1);
+    var isSd = x.sd || (typeof ADMIN_SD_RE !== 'undefined' && ADMIN_SD_RE.test(String(x.name || '')) && !stockMatchAll_(x.name, products).length);
+    if (isSd) {
+      var sdp = products.filter(function (p) { return p.sd && p.active; })[0];
+      if (sdp) items.push({ id: sdp.id, qty: qty }); else missing.push(String(x.name || 'SD'));
+      return;
+    }
+    var m = stockMatchAll_(x.name, products);
+    if (!m.length) { if (String(x.name || '').trim()) missing.push(String(x.name)); return; }
+    m.forEach(function (p) { items.push({ id: p.id, qty: qty }); });
   });
-  return { cell: JSON.stringify({ state: 'back', items: state.items || [], ret: at }), note: 'أُرجع إلى المستودع: ' + back.join('، ') };
+  return { items: items, missing: missing };
 }
-/** Undo of a scan made by mistake: the items leave the depot again. */
+function stockReturnMove_(items, sign, ref, products) {
+  var names = [];
+  (items || []).forEach(function (it) {
+    var pp = stockFind_(products, it.id);
+    if (!pp) return;
+    stockApply_(pp, 'shop', sign * it.qty);
+    if (sign > 0) stockLog_('مرتجع مستلم', pp, it.qty, '', 'shop', 'المرتجعات', ref, 'مرتجع');
+    else stockLog_('إلغاء استلام مرتجع', pp, it.qty, 'shop', '', 'المرتجعات', ref, 'مرتجع');
+    names.push(pp.name + ' × ' + it.qty);
+  });
+  return names;
+}
+/** A parcel that is not an order of our sheet (e.g. created on SIFT's website): its items go into the shop. */
+function stockReturnAdd_(list, ref) {
+  var products = stockProducts_();
+  var m = stockReturnItems_(list, products);
+  var names = stockReturnMove_(m.items, 1, ref, products);
+  return { items: m.items, note: (names.length ? 'أُضيف إلى المحل: ' + names.join('، ') : 'لم يُضف شيء إلى المخزون') +
+    (m.missing.length ? ' · غير موجود في المنتجات: ' + m.missing.join('، ') : '') };
+}
+/** Returned order of our sheet scanned: its items go into the shop (once), column P remembers it for « إلغاء ». */
+function stockReturnIn_(r, at) {
+  var prev = String(r[ADMIN_COL.stock - 1] || '');
+  var state = {};
+  try { state = JSON.parse(prev || '{}') || {}; } catch (err) { state = {}; }
+  if (state.state === 'back') return { cell: '', items: [], note: state.ret ? 'سبق إرجاعه إلى المخزون' : 'المخزون أُرجع من قبل (إلغاء الطلب)' };
+  var orderId = String(r[ADMIN_COL.id - 1] || '');
+  var products = stockProducts_();
+  var items = state.state === 'out' && (state.items || []).length ? state.items
+    : stockReturnItems_([{ name: r[4], qty: r[5] }].concat(adminSd_(r[ADMIN_COL.sd - 1], r[4]) && !ADMIN_SD_RE.test(String(r[4] || '')) ? [{ name: 'SD', qty: r[5], sd: true }] : []), products).items;
+  var names = stockReturnMove_(items, 1, orderId, products);
+  return { cell: JSON.stringify({ state: 'back', items: items, ret: at, loc: 'shop', prev: prev }), items: items,
+    note: names.length ? 'أُضيف إلى المحل: ' + names.join('، ') : 'المنتج «' + String(r[4] || '') + '» غير موجود في المنتجات، لم يُضف شيء' };
+}
+/** Undo of a scan made by mistake: the items leave the shop again and column P goes back to what it was. */
 function stockReturnUndo_(r, at) {
   var state = {};
   try { state = JSON.parse(r[ADMIN_COL.stock - 1] || '{}') || {}; } catch (err) { state = {}; }
   if (state.state !== 'back' || !state.ret) return null;
   var orderId = String(r[ADMIN_COL.id - 1] || '');
-  var prods = stockProducts_();
+  var products = stockProducts_();
   var names = [];
-  (state.items || []).forEach(function (it) {
-    var pp = stockFind_(prods, it.id);
-    if (!pp) return;
-    stockApply_(pp, 'depot', -it.qty);
-    stockLog_('إلغاء استلام مرتجع', pp, it.qty, 'depot', '', 'الموقع', orderId, 'مرتجع');
+  if (state.loc === 'shop') names = stockReturnMove_(state.items, -1, orderId, products);
+  else (state.items || []).forEach(function (it) {   // scanned with the first version (into the depot)
+    var pp = stockFind_(products, it.id); if (!pp) return;
+    stockApply_(pp, 'depot', -it.qty); stockLog_('إلغاء استلام مرتجع', pp, it.qty, 'depot', '', 'المرتجعات', orderId, 'مرتجع');
     names.push(pp.name + ' × ' + it.qty);
   });
-  return { cell: JSON.stringify({ state: 'out', items: state.items || [] }), note: 'خُصم من المستودع من جديد: ' + names.join('، ') };
+  var cell = state.loc === 'shop' ? (state.prev || '') : JSON.stringify({ state: 'out', items: state.items || [] });
+  return { cell: cell, note: names.length ? 'خُصم من ' + (state.loc === 'shop' ? 'المحل' : 'المستودع') + ': ' + names.join('، ') : '' };
+}
+/** Panel › المرتجعات, pliers store: its returns are counted in this (main) store's shop stock. */
+function stockReturnApi_(d) {
+  var list = (d.items || []).slice(0, 20).map(function (x) { return { name: String(x && x.name || '').slice(0, 200), qty: x && x.qty, sd: !!(x && x.sd) }; });
+  var ref = String(d.ref || '').slice(0, 40);
+  if (!d.undo) { var a = stockReturnAdd_(list, ref); return { ok: true, items: a.items, note: a.note }; }
+  var products = stockProducts_();
+  var m = stockReturnItems_(list, products);
+  var names = stockReturnMove_(m.items, -1, ref, products);
+  return { ok: true, note: names.length ? 'خُصم من المحل: ' + names.join('، ') : '' };
 }
 
 function stockOrderHook_(r, status, at) {

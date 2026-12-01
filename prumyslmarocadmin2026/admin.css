@@ -424,3 +424,4 @@ tr.is-off td, .seller-row.is-off { opacity: .55; }
 tr.is-got td { opacity: .7; }
 .pill[data-k="ret"] { color: #7b3fb2; background: #efe8f6; }
 @media (max-width: 640px) { .ret-scan .ret-in { flex-direction: column; } .ret-q { width: 100%; } }
+.ret-bulk { margin-top: 10px; padding: 10px 12px; background: var(--frame, #f7f8fc); border-radius: 12px; gap: 10px; flex-wrap: wrap; }

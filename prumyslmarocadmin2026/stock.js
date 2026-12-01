@@ -382,7 +382,8 @@
   }
   function returnsHtml() {
     if (!S.loaded.returns) return loading('المرتجعات');
-    const pend = S.rets.filter((e) => !e.received), got = S.rets.filter((e) => e.received);
+    const hidden = S.rets.filter((e) => e.hidden && !e.received), shown = S.rets.filter((e) => !(e.hidden && !e.received));
+    const pend = shown.filter((e) => !e.received), got = shown.filter((e) => e.received);
     const todayStr = today().split('-').reverse().join('/');
     const gotToday = got.filter((e) => String(e.received.at).slice(0, 10) === todayStr).length;
     const editOk = can('orders') || can('stock_edit');
@@ -394,12 +395,12 @@
       '<button type="button" class="btn ' + (S.cam ? 'btn-ghost-d' : 'btn-accent') + ' btn-sm" data-cam>' + (S.cam ? 'إيقاف الكاميرا' : '📷 المسح بالكاميرا') + '</button></div>' +
       '<div id="retCam" class="ret-cam"' + (S.cam ? '' : ' hidden') + '></div>' +
       '<div class="ret-in"><input id="retCode" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="امسح الباركود أو اكتب رقم التتبع / رقم الطلب" aria-label="رقم التتبع أو رقم الطلب"><button type="submit" class="btn btn-accent">استلام</button></div>' +
-      '<small class="muted">جهاز قارئ الباركود يعمل هنا مباشرة. كل طرد يُمسح يُسجَّل في ورقة «Retours»، تصبح حالة الطلب «مرتجع»، وتعود قطعه إلى المستودع.</small>' + fb + '</form>';
+      '<small class="muted">جهاز قارئ الباركود يعمل هنا مباشرة. كل طرد يُمسح يُسجَّل في ورقة «Retours»، تصبح حالة الطلب «مرتجع»، وتُضاف قطعه إلى مخزون المحل تلقائياً.</small>' + fb + '</form>';
     const multi = retStores().length > 1;
     const f = S.retFilter || 'pending';
     const q = normCode(S.retQ || '');
-    const list = (f === 'pending' ? pend : f === 'got' ? got : S.rets).filter((e) => !q || [e.tracking, e.id, e.phone, e.name].some((k) => normCode(k).indexOf(q) >= 0));
-    const tabs = [['pending', 'لم تصل بعد', pend.length], ['got', 'وصلت', got.length], ['all', 'الكل', S.rets.length]].map((t) =>
+    const list = (f === 'pending' ? pend : f === 'got' ? got : f === 'hidden' ? hidden : shown).filter((e) => !q || [e.tracking, e.id, e.phone, e.name].some((k) => normCode(k).indexOf(q) >= 0));
+    const tabs = [['pending', 'لم تصل بعد', pend.length], ['got', 'وصلت', got.length], ['all', 'الكل', shown.length]].concat(hidden.length ? [['hidden', 'مخفية', hidden.length]] : []).map((t) =>
       '<button type="button" class="chip' + (f === t[0] ? ' on' : '') + '" data-ret-filter="' + t[0] + '">' + t[1] + ' <b>' + t[2] + '</b></button>').join('');
     const rows = list.map((e) => '<tr class="' + (e.received ? 'is-got' : '') + '"><td><bdi dir="ltr" class="trk">' + esc(e.tracking || '—') + '</bdi>' + (e.id ? '<br><small class="muted"><bdi>' + esc(e.id) + '</bdi></small>' : '') + '</td>' +
       '<td class="c-name">' + esc(e.name || '—') + '<br><small class="muted" dir="ltr">' + esc(e.phone || '') + '</small></td><td>' + esc(e.city || '—') + '</td>' +
@@ -409,7 +410,10 @@
       '<td class="c-act">' + (e.received ? '<span class="pill" data-k="done">وصل ' + esc(e.received.at) + '</span><br><small class="muted">' + esc(e.received.by || '') + '</small>' + (editOk ? ' <button type="button" class="qbtn x" data-ret-undo="' + esc(e.store + '|' + (e.tracking || e.id)) + '">إلغاء</button>' : '')
         : editOk ? '<button type="button" class="qbtn" data-ret-get="' + esc(e.store + '|' + (e.tracking || e.id)) + '">استلام</button>' : '<span class="muted">—</span>') + '</td></tr>').join('');
     const warn = S.retErr.length ? '<div class="store-warn">' + S.retErr.map((x) => '<p>' + esc(x) + '</p>').join('') + '</div>' : '';
-    const table = '<div class="d-card"><div class="d-row"><div class="chips">' + tabs + '</div><input id="retQ" class="ret-q" placeholder="بحث: رقم، هاتف، اسم" value="' + esc(S.retQ || '') + '" autocomplete="off"></div>' +
+    const admin = isAdmin();
+    const bulk = !admin ? '' : f === 'pending' && pend.length ? '<div class="d-row ret-bulk"><small class="muted">طرود قديمة عولجت من قبل؟ أخفِها من القائمة (يمكن مسحها لاحقاً إن وصلت).</small><button type="button" class="btn btn-ghost-d btn-sm" data-ret-hide>إخفاء كل ما لم يصل (' + pend.length + ')</button></div>'
+      : f === 'hidden' && hidden.length ? '<div class="d-row ret-bulk"><small class="muted">هذه الطرود مخفية من القائمة. إن وصل أحدها، امسحه عادياً.</small><button type="button" class="btn btn-ghost-d btn-sm" data-ret-show>إظهارها من جديد</button></div>' : '';
+    const table = '<div class="d-card"><div class="d-row"><div class="chips">' + tabs + '</div><input id="retQ" class="ret-q" placeholder="بحث: رقم، هاتف، اسم" value="' + esc(S.retQ || '') + '" autocomplete="off"></div>' + bulk +
       (list.length ? '<div class="table-wrap tw-auto"><table class="otable stable"><thead><tr><th>رقم التتبع</th><th>الزبون</th><th>المدينة</th><th>المنتج</th><th class="num">المبلغ</th><th>SIFT</th>' + (multi ? '<th>المتجر</th>' : '') + '<th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
         : '<div class="empty"><strong>' + (f === 'pending' ? 'كل المرتجعات وصلت 👍' : 'لا شيء هنا') + '</strong>' + (f === 'pending' ? 'لا يوجد طرد في طريق الإرجاع.' : '') + '</div>') + '</div>';
     return '<section class="kpis"><div class="kpi-head"><h2>المرتجعات</h2><button type="button" class="btn btn-ghost-d btn-sm" data-ret-refresh>تحديث من SIFT</button></div><div class="kpi-grid kpi-auto">' + kpis + '</div>' +
@@ -448,8 +452,12 @@
         ? { k: 'warn', t: '⚠ سبق استلامه: ' + (e.tracking || e.id), s: [e.name, e.product, e.received && 'وصل ' + e.received.at].filter(Boolean).join(' · ') }
         : { k: 'ok', t: '✓ تم الاستلام: ' + (e.tracking || e.id), s: [e.name, e.product, done.stock].filter(Boolean).join(' · ') };
       beep(!done.already);
+      if (!done.already && done.needStock && done.needStock.length && P.isConnected('main')) {
+        try { const st = await P.apiFor('main', 'return_stock', { items: done.needStock, ref: e.tracking || e.id }); S.retMsg.s = [e.name, e.product, st.note].filter(Boolean).join(' · '); }
+        catch (x) { S.retMsg.s += ' · لم يُضف إلى المخزون: ' + err(x); }
+      }
       const cur = retFind(c);
-      if (cur) cur.received = e.received; else S.rets.unshift(Object.assign(e, { store: done.store }));
+      if (cur) { cur.received = e.received; cur.hidden = false; } else S.rets.unshift(Object.assign(e, { store: done.store }));
       if (!done.already) P.reloadOrders();
     } else {
       S.retMsg = { k: 'bad', t: '✕ ' + c + ': ' + (lastErr ? err(lastErr) : 'غير موجود'), s: (lastErr && lastErr.code === 'ret_unknown' ? 'ليس في قائمة المرتجعات (تحقق من الرقم، أو اضغط «تحديث من SIFT»).' : '') + (scanned !== c ? ' · المقروء: ' + scanned.slice(0, 120) : '') };
@@ -461,9 +469,22 @@
   async function undoReturn(key) {
     const [sid, code] = key.split('|');
     if (!confirm('إلغاء استلام ' + code + '؟ ستُخصم قطعه من المستودع من جديد.')) return;
-    try { const d = await P.apiFor(sid, 'return_undo', { code: code }); const e = retFind(code); if (e) e.received = null; toast('أُلغي الاستلام' + (d.stock ? ' · ' + d.stock : '')); P.reloadOrders(); }
+    try {
+      const d = await P.apiFor(sid, 'return_undo', { code: code }); const e = retFind(code); if (e) e.received = null;
+      let note = d.stock || '';
+      if (d.unStock && d.unStock.length && P.isConnected('main')) { try { const st = await P.apiFor('main', 'return_stock', { items: d.unStock, ref: code, undo: true }); note = st.note || note; } catch (x) { note = 'لم يُخصم من المحل: ' + err(x); } }
+      toast('أُلغي الاستلام' + (note ? ' · ' + note : '')); P.reloadOrders();
+    }
     catch (e) { toast(err(e), true); }
     render();
+  }
+  async function hideReturns(show) {
+    const n = S.rets.filter((e) => !e.received && !e.hidden).length;
+    if (!show && !confirm('إخفاء ' + n + ' طرداً لم يُمسح من القائمة؟ لا يُحذف شيء من SIFT، ويمكن مسح أي طرد منها إن وصل لاحقاً.')) return;
+    const res = await Promise.allSettled(retStores().map((st) => P.apiFor(st.id, 'returns_hide', show ? { show: true } : {})));
+    const bad = res.filter((r) => r.status === 'rejected');
+    if (bad.length) toast(err(bad[0].reason), true); else toast(show ? 'أُظهرت الطرود المخفية' : 'أُخفيت الطرود التي لم تصل');
+    S.retFilter = 'pending'; S.loaded.returns = false; render(); refresh(false);
   }
   // short sound: high = received, low = already / unknown
   let actx = null;
@@ -592,6 +613,8 @@
     if (t.closest('[data-ret-refresh]')) { S.loaded.returns = S.loaded.returns && true; return refresh(true); }
     const rg = t.closest('[data-ret-get]'); if (rg) { const [sid, code] = rg.dataset.retGet.split('|'); lastScan = { code: '', t: 0 }; return receive(code, sid); }
     const ru = t.closest('[data-ret-undo]'); if (ru) return undoReturn(ru.dataset.retUndo);
+    if (t.closest('[data-ret-hide]')) return hideReturns(false);
+    if (t.closest('[data-ret-show]')) return hideReturns(true);
     const cs = t.closest('[data-cancel-sale]'); if (cs) return cancelSale(cs.dataset.cancelSale);
     if (t.closest('[data-today]')) { S.day = ''; S.dayTo = ''; S.loaded.trip = false; render(); return refresh(false); }
     const mv = t.closest('[data-move]'); if (mv) return openMove(mv.dataset.move, mv.dataset.p || (S.products[0] || {}).id, mv.dataset.preset);
