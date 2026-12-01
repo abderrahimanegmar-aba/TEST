@@ -11,11 +11,11 @@
   const LOCS = { depot: 'المستودع', shop: 'المحل', van: 'السيارة' };
   const LOW = 2;                       // van stock at or under this is shown in orange
   const LS_VIEW = 'prumysl-admin-view';
-  const VIEWS_ADMIN = [['orders', 'الطلبات'], ['trip', 'المبيعات اليومية'], ['stock', 'المخزون'], ['products', 'المنتجات'], ['sellers', 'البائعون'], ['delivery', 'التوصيل (SIFT)']];
-  const TITLES = { orders: 'الطلبات', trip: 'المبيعات اليومية', stock: 'المخزون', products: 'المنتجات', sellers: 'البائعون', delivery: 'التوصيل · SIFT' };
+  const VIEWS_ADMIN = [['orders', 'الطلبات'], ['trip', 'المبيعات اليومية'], ['stock', 'المخزون'], ['returns', 'المرتجعات'], ['products', 'المنتجات'], ['sellers', 'البائعون'], ['delivery', 'التوصيل (SIFT)']];
+  const TITLES = { orders: 'الطلبات', trip: 'المبيعات اليومية', stock: 'المخزون', returns: 'المرتجعات', products: 'المنتجات', sellers: 'البائعون', delivery: 'التوصيل · SIFT' };
 
   const S = { view: 'orders', products: [], sellers: [], sales: [], summary: null, moves: [], day: '', dayTo: '', loaded: {}, busy: false,
-    modal: null, moveFilter: '', editProduct: null, sift: {}, siftBusy: '' };
+    modal: null, moveFilter: '', editProduct: null, sift: {}, siftBusy: '', rets: [], retErr: [], retMsg: null, retFilter: 'pending', retQ: '', cam: false };
   const isAdmin = () => P.who.role === 'admin';
   // permissions ticked per account in « البائعون » (admin-api.gs › ADMIN_PERMS); the admin has them all
   const can = (p) => isAdmin() || (P.who.perms || []).indexOf(p) >= 0;
@@ -38,6 +38,7 @@
     if (can('orders') || can('orders_add')) v.push('orders');
     if (can('sales') || can('sales_all')) v.push('trip');
     if (can('stock_view') || can('stock_edit')) v.push('stock');
+    if (can('orders') || can('stock_view') || can('stock_edit')) v.push('returns');
     if (can('products')) v.push('products');
     return v.length ? v : ['trip'];
   }
@@ -69,6 +70,7 @@
   function go(view) {
     const ok = allowed();
     if (ok.indexOf(view) < 0) view = ok[0];
+    if (view !== 'returns' && S.cam) stopCam();
     S.view = view;
     try { localStorage.setItem(LS_VIEW, view); } catch (e) {}
     renderNav();
@@ -89,6 +91,12 @@
     S.busy = true;
     const view = S.view;
     try {
+      if (view === 'returns') {
+        await loadReturns(manual);
+        S.loaded.returns = true; S.error = '';
+        if (manual) toast('تم التحديث');
+        return;
+      }
       if (view === 'delivery') {
         // one card per store; a store whose script is old or not connected shows its own message
         const res = await Promise.allSettled(P.stores.map((st) => P.isConnected(st.id) ? P.apiFor(st.id, 'sift_status') : Promise.reject({ code: 'not_connected' })));
@@ -116,11 +124,15 @@
   // ---------- render ----------
   function render() {
     if (S.view === 'orders') return;
-    const body = { trip: tripHtml, stock: stockHtml, products: productsHtml, sellers: sellersHtml, delivery: deliveryHtml }[S.view]();
+    const body = { trip: tripHtml, stock: stockHtml, products: productsHtml, sellers: sellersHtml, delivery: deliveryHtml, returns: returnsHtml }[S.view]();
     const errBox = S.error ? '<div class="store-warn"><p>' + esc(S.error) + '</p></div>' : '';
     const keep = captureForm();
+    const camEl = S.view === 'returns' && S.cam ? root.querySelector('#retCam') : null;
+    const retIn = root.querySelector('#retCode'), retTyped = retIn ? retIn.value : '', retFocus = retIn && document.activeElement === retIn;
     root.innerHTML = errBox + body + (S.modal ? modalHtml() : '');
     restoreForm(keep);
+    if (camEl) { const slot = root.querySelector('#retCam'); if (slot) slot.replaceWith(camEl); }
+    const ni = root.querySelector('#retCode'); if (ni) { ni.value = retTyped && S.retMsg && S.retMsg.k === 'wait' ? '' : retTyped; if (retFocus) ni.focus(); }
   }
   // keep what is being typed in the sale form when the screen is redrawn
   function captureForm() {
@@ -350,6 +362,140 @@
     } catch (e) { errEl.hidden = false; errEl.textContent = err(e); btn.disabled = false; btn.textContent = 'حفظ المنتج'; }
   }
 
+
+  // ===== المرتجعات: parcels on their way back, scanned (camera / scanner / typed) when they arrive =====
+  const normCode = (s) => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const storeLabel = (id) => (P.stores.find((x) => x.id === id) || {}).label || id;
+  function retStores() { return P.stores.filter((st) => P.isConnected(st.id)); }
+  function retFind(code) {
+    const c = normCode(code);
+    return c ? S.rets.find((e) => [e.tracking, e.id, e.no].some((k) => normCode(k) === c)) : null;
+  }
+  function returnsHtml() {
+    if (!S.loaded.returns) return loading('المرتجعات');
+    const pend = S.rets.filter((e) => !e.received), got = S.rets.filter((e) => e.received);
+    const todayStr = today().split('-').reverse().join('/');
+    const gotToday = got.filter((e) => String(e.received.at).slice(0, 10) === todayStr).length;
+    const editOk = can('orders') || can('stock_edit');
+    const kpis = '<div class="kpi dark"><span class="kpi-l">لم تصل بعد</span><span class="kpi-v">' + pend.length + '</span><span class="kpi-s">طرد في طريق الإرجاع</span></div>' +
+      '<div class="kpi"><span class="kpi-l">وصلت</span><span class="kpi-v">' + got.length + '</span><span class="kpi-s">منها ' + gotToday + ' اليوم</span></div>' +
+      '<div class="kpi"><span class="kpi-l">المبلغ غير المحصّل</span><span class="kpi-v">' + num(pend.reduce((t, e) => t + (e.total || 0), 0)) + '<small>درهم</small></span><span class="kpi-s">قيمة المرتجعات المنتظرة</span></div>';
+    const fb = S.retMsg ? '<div class="ret-msg ' + S.retMsg.k + '" role="status"><b>' + esc(S.retMsg.t) + '</b>' + (S.retMsg.s ? '<span>' + esc(S.retMsg.s) + '</span>' : '') + '</div>' : '';
+    const scan = !editOk ? '' : '<form class="d-card ret-scan" id="retForm" novalidate><div class="d-row"><span class="d-h">استلام طرد مرتجع</span>' +
+      '<button type="button" class="btn ' + (S.cam ? 'btn-ghost-d' : 'btn-accent') + ' btn-sm" data-cam>' + (S.cam ? 'إيقاف الكاميرا' : '📷 المسح بالكاميرا') + '</button></div>' +
+      '<div id="retCam" class="ret-cam"' + (S.cam ? '' : ' hidden') + '></div>' +
+      '<div class="ret-in"><input id="retCode" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="امسح الباركود أو اكتب رقم التتبع / رقم الطلب" aria-label="رقم التتبع أو رقم الطلب"><button type="submit" class="btn btn-accent">استلام</button></div>' +
+      '<small class="muted">جهاز قارئ الباركود يعمل هنا مباشرة. كل طرد يُمسح يُسجَّل في ورقة «Retours»، تصبح حالة الطلب «مرتجع»، وتعود قطعه إلى المستودع.</small>' + fb + '</form>';
+    const multi = retStores().length > 1;
+    const f = S.retFilter || 'pending';
+    const q = normCode(S.retQ || '');
+    const list = (f === 'pending' ? pend : f === 'got' ? got : S.rets).filter((e) => !q || [e.tracking, e.id, e.phone, e.name].some((k) => normCode(k).indexOf(q) >= 0));
+    const tabs = [['pending', 'لم تصل بعد', pend.length], ['got', 'وصلت', got.length], ['all', 'الكل', S.rets.length]].map((t) =>
+      '<button type="button" class="chip' + (f === t[0] ? ' on' : '') + '" data-ret-filter="' + t[0] + '">' + t[1] + ' <b>' + t[2] + '</b></button>').join('');
+    const rows = list.map((e) => '<tr class="' + (e.received ? 'is-got' : '') + '"><td><bdi dir="ltr" class="trk">' + esc(e.tracking || '—') + '</bdi>' + (e.id ? '<br><small class="muted"><bdi>' + esc(e.id) + '</bdi></small>' : '') + '</td>' +
+      '<td class="c-name">' + esc(e.name || '—') + '<br><small class="muted" dir="ltr">' + esc(e.phone || '') + '</small></td><td>' + esc(e.city || '—') + '</td>' +
+      '<td>' + esc(e.product || '—') + (e.qty > 1 ? ' × ' + e.qty : '') + '</td><td class="num">' + dh(e.total || 0) + '</td>' +
+      '<td>' + (e.label ? '<span class="pill" data-k="ret">' + esc(e.label) + '</span>' : '<span class="pill" data-k="ret">مرتجع</span>') + (e.raw ? '<br><small class="muted">' + esc(e.raw) + '</small>' : '') + (e.linked ? '' : '<br><small class="muted">من موقع SIFT</small>') + '</td>' +
+      (multi ? '<td>' + esc(storeLabel(e.store)) + '</td>' : '') +
+      '<td class="c-act">' + (e.received ? '<span class="pill" data-k="done">وصل ' + esc(e.received.at) + '</span><br><small class="muted">' + esc(e.received.by || '') + '</small>' + (editOk ? ' <button type="button" class="qbtn x" data-ret-undo="' + esc(e.store + '|' + (e.tracking || e.id)) + '">إلغاء</button>' : '')
+        : editOk ? '<button type="button" class="qbtn" data-ret-get="' + esc(e.store + '|' + (e.tracking || e.id)) + '">استلام</button>' : '<span class="muted">—</span>') + '</td></tr>').join('');
+    const warn = S.retErr.length ? '<div class="store-warn">' + S.retErr.map((x) => '<p>' + esc(x) + '</p>').join('') + '</div>' : '';
+    const table = '<div class="d-card"><div class="d-row"><div class="chips">' + tabs + '</div><input id="retQ" class="ret-q" placeholder="بحث: رقم، هاتف، اسم" value="' + esc(S.retQ || '') + '" autocomplete="off"></div>' +
+      (list.length ? '<div class="table-wrap tw-auto"><table class="otable stable"><thead><tr><th>رقم التتبع</th><th>الزبون</th><th>المدينة</th><th>المنتج</th><th class="num">المبلغ</th><th>SIFT</th>' + (multi ? '<th>المتجر</th>' : '') + '<th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        : '<div class="empty"><strong>' + (f === 'pending' ? 'كل المرتجعات وصلت 👍' : 'لا شيء هنا') + '</strong>' + (f === 'pending' ? 'لا يوجد طرد في طريق الإرجاع.' : '') + '</div>') + '</div>';
+    return '<section class="kpis"><div class="kpi-head"><h2>المرتجعات</h2><button type="button" class="btn btn-ghost-d btn-sm" data-ret-refresh>تحديث من SIFT</button></div><div class="kpi-grid kpi-auto">' + kpis + '</div>' +
+      '<p class="muted">الطرود التي أرجعها SIFT (رفض الزبون، في طريق الإرجاع، مرتجع…) خلال 60 يوماً، من الحسابين، والطلبات التي حالتها «مرتجع». امسح كل طرد عند وصوله لتعرف ما وصل وما ينقص؛ القطع لا تعود إلى المخزون إلا بعد المسح.</p></section>' +
+      warn + '<div class="vstack">' + scan + table + '</div>';
+  }
+  async function loadReturns(fresh) {
+    const stores = retStores();
+    const res = await Promise.allSettled(stores.map((st) => P.apiFor(st.id, 'returns_list', { fresh: !!fresh })));
+    const all = [], errs = [];
+    res.forEach((r, i) => {
+      if (r.status === 'fulfilled') { (r.value.returns || []).forEach((e) => all.push(Object.assign(e, { store: stores[i].id }))); if (r.value.siftError) errs.push(stores[i].label + ' · SIFT: ' + r.value.siftError); }
+      else errs.push(stores[i].label + ': ' + err(r.reason));
+    });
+    all.sort((a, b) => (a.received ? 1 : 0) - (b.received ? 1 : 0) || String(b.at || '').localeCompare(String(a.at || '')));
+    S.rets = all; S.retErr = errs;
+  }
+  let lastScan = { code: '', t: 0 };
+  async function receive(code, storeHint) {
+    const c = normCode(code);
+    if (!c) return;
+    if (c === lastScan.code && Date.now() - lastScan.t < 4000) return;   // the camera sees the same label again
+    lastScan = { code: c, t: Date.now() };
+    const hit = retFind(c);
+    const order = storeHint ? [storeHint] : hit ? [hit.store] : retStores().map((s) => s.id);
+    S.retMsg = { k: 'wait', t: 'جارٍ التسجيل… ' + c }; render();
+    let done = null, lastErr = null;
+    for (const sid of order) {
+      try { const d = await P.apiFor(sid, 'return_receive', { code: c }); done = Object.assign(d, { store: sid }); break; }
+      catch (e) { lastErr = e; if (isAuthErr(e)) { P.signOut(errText(e)); return; } if (e.code !== 'ret_unknown') break; }
+    }
+    if (done) {
+      const e = done.ret || {};
+      S.retMsg = done.already
+        ? { k: 'warn', t: '⚠ سبق استلامه: ' + (e.tracking || e.id), s: [e.name, e.product, e.received && 'وصل ' + e.received.at].filter(Boolean).join(' · ') }
+        : { k: 'ok', t: '✓ تم الاستلام: ' + (e.tracking || e.id), s: [e.name, e.product, done.stock].filter(Boolean).join(' · ') };
+      beep(!done.already);
+      const cur = retFind(c);
+      if (cur) cur.received = e.received; else S.rets.unshift(Object.assign(e, { store: done.store }));
+      if (!done.already) P.reloadOrders();
+    } else {
+      S.retMsg = { k: 'bad', t: '✕ ' + c + ': ' + (lastErr ? err(lastErr) : 'غير موجود'), s: lastErr && lastErr.code === 'ret_unknown' ? 'ليس في قائمة المرتجعات (تحقق من الرقم، أو اضغط «تحديث من SIFT»).' : '' };
+      beep(false, true);
+    }
+    render();
+    const inp = root.querySelector('#retCode'); if (inp && !S.cam) inp.focus();
+  }
+  async function undoReturn(key) {
+    const [sid, code] = key.split('|');
+    if (!confirm('إلغاء استلام ' + code + '؟ ستُخصم قطعه من المستودع من جديد.')) return;
+    try { const d = await P.apiFor(sid, 'return_undo', { code: code }); const e = retFind(code); if (e) e.received = null; toast('أُلغي الاستلام' + (d.stock ? ' · ' + d.stock : '')); P.reloadOrders(); }
+    catch (e) { toast(err(e), true); }
+    render();
+  }
+  // short sound: high = received, low = already / unknown
+  let actx = null;
+  function beep(good, bad) {
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.frequency.value = good ? 1046 : bad ? 220 : 520; g.gain.value = 0.08;
+      o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + (good ? 0.12 : 0.3));
+      if (navigator.vibrate) navigator.vibrate(good ? 60 : [80, 60, 80]);
+    } catch (e) {}
+  }
+  // camera: html5-qrcode reads the parcel barcode (Code 128…) and QR codes; it uses the phone's own barcode reader when there is one
+  let cam = null;
+  function loadScanLib() {
+    if (window.Html5Qrcode) return Promise.resolve();
+    return new Promise((ok, ko) => {
+      const s = document.createElement('script');
+      s.src = 'vendor/html5-qrcode.min.js';   // html5-qrcode 2.3.8 (Apache-2.0), loaded only when the camera is opened
+      s.onload = () => ok(); s.onerror = () => ko(new Error('lib'));
+      document.head.appendChild(s);
+    });
+  }
+  async function startCam() {
+    S.cam = true; render();
+    try {
+      await loadScanLib();
+      const F = window.Html5QrcodeSupportedFormats;
+      cam = new window.Html5Qrcode('retCam', { formatsToSupport: [F.CODE_128, F.CODE_39, F.CODE_93, F.EAN_13, F.ITF, F.CODABAR, F.QR_CODE, F.DATA_MATRIX], experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false });
+      await cam.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.min(w * 0.9, 420), height: Math.min(h * 0.45, 160) }) }, (text) => receive(text), () => {});
+    } catch (e) {
+      S.cam = false; cam = null;
+      toast(e && e.message === 'lib' ? 'تعذّر تحميل قارئ الباركود. تحقق من الإنترنت.' : 'لم يُسمح بالكاميرا أو لا توجد كاميرا. اسمح للموقع باستعمال الكاميرا ثم أعد المحاولة.', true);
+      render();
+    }
+  }
+  async function stopCam() {
+    S.cam = false;
+    if (cam) { try { await cam.stop(); cam.clear(); } catch (e) {} cam = null; }
+    render();
+  }
+
   // ===== التوصيل (SIFT.ma) =====
   function deliveryHtml() {
     if (!S.loaded.delivery) return loading('حالة الربط مع SIFT');
@@ -430,6 +576,11 @@
     const st = t.closest('[data-step]');
     if (st) { const q = root.querySelector('#sQty'); q.value = Math.max(1, (parseInt(q.value, 10) || 1) + Number(st.dataset.step)); updateSaleTotal(); return; }
     const sb = t.closest('[data-sift]'); if (sb) return siftAction(sb.dataset.store, sb.dataset.sift);
+    if (t.closest('[data-cam]')) return S.cam ? stopCam() : startCam();
+    const rf = t.closest('[data-ret-filter]'); if (rf) { S.retFilter = rf.dataset.retFilter; return render(); }
+    if (t.closest('[data-ret-refresh]')) { S.loaded.returns = S.loaded.returns && true; return refresh(true); }
+    const rg = t.closest('[data-ret-get]'); if (rg) { const [sid, code] = rg.dataset.retGet.split('|'); lastScan = { code: '', t: 0 }; return receive(code, sid); }
+    const ru = t.closest('[data-ret-undo]'); if (ru) return undoReturn(ru.dataset.retUndo);
     const cs = t.closest('[data-cancel-sale]'); if (cs) return cancelSale(cs.dataset.cancelSale);
     if (t.closest('[data-today]')) { S.day = ''; S.dayTo = ''; S.loaded.trip = false; render(); return refresh(false); }
     const mv = t.closest('[data-move]'); if (mv) return openMove(mv.dataset.move, mv.dataset.p || (S.products[0] || {}).id, mv.dataset.preset);
@@ -446,7 +597,10 @@
     const sd = t.closest('[data-seller-del]');
     if (sd && confirm('حذف حساب ' + sd.dataset.sellerDel + '؟ مبيعاته تبقى مسجلة.')) { const acc = S.sellers.find((x) => x.id === sd.dataset.sellerDel) || {}; sellerAction('sellers_delete', { id: sd.dataset.sellerDel, mirror: (acc.perms || []).some((p) => p === 'orders' || p === 'orders_add') }, 'تم حذف الحساب'); }
   });
-  root.addEventListener('input', (e) => { if (e.target.closest('#saleForm')) updateSaleTotal(); });
+  root.addEventListener('input', (e) => {
+    if (e.target.closest('#saleForm')) updateSaleTotal();
+    if (e.target.id === 'retQ') { S.retQ = e.target.value; const pos = e.target.selectionStart; render(); const q = root.querySelector('#retQ'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }
+  });
   root.addEventListener('change', (e) => {
     const id = e.target.id;
     if (id === 'sProduct' || id === 'sFrom') { const pr = root.querySelector('#sPrice'); if (id === 'sProduct') pr.dataset.for = ''; updateSaleTotal(); }
@@ -462,6 +616,7 @@
   root.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
+    if (f.id === 'retForm') { const i = f.querySelector('#retCode'); const v = i.value; i.value = ''; lastScan = { code: '', t: 0 }; receive(v); return; }
     if (f.id === 'saleForm') submitSale(f);
     else if (f.id === 'moveForm') submitMove(f);
     else if (f.id === 'prodForm') submitProduct(f);
@@ -489,11 +644,11 @@
       const saved = lsGet(LS_VIEW);
       go(saved || 'orders');
       clearInterval(timer);
-      timer = setInterval(() => { if (!document.hidden && !root.hidden && !S.modal && !document.activeElement.closest('#stockView form')) refresh(false); }, 60000);
+      timer = setInterval(() => { if (!document.hidden && !root.hidden && !S.modal && !S.cam && !document.activeElement.closest('#stockView form')) refresh(false); }, 60000);
     },
     refresh: refresh,
     perms() { renderNav(); if (allowed().indexOf(S.view) < 0) go(allowed()[0]); else if (S.view !== 'orders') render(); },
-    reset() { clearInterval(timer); S.products = []; S.sales = []; S.sellers = []; S.moves = []; S.loaded = {}; S.modal = null; S.editProduct = null; S.day = S.dayTo = ''; root.innerHTML = ''; root.hidden = true; nav.hidden = true; topTitle.textContent = 'الطلبات'; const tag = document.querySelector('.top-tag'); if (tag) tag.textContent = 'الإدارة'; }
+    reset() { clearInterval(timer); if (S.cam) stopCam(); S.rets = []; S.retMsg = null; S.products = []; S.sales = []; S.sellers = []; S.moves = []; S.loaded = {}; S.modal = null; S.editProduct = null; S.day = S.dayTo = ''; root.innerHTML = ''; root.hidden = true; nav.hidden = true; topTitle.textContent = 'الطلبات'; const tag = document.querySelector('.top-tag'); if (tag) tag.textContent = 'الإدارة'; }
   };
   // admin.js runs first: when a saved session already opened the app, start here
   if (!$('#app').hidden && P.connected) window.PRUMYSL_STOCK.start();

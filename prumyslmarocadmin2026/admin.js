@@ -126,6 +126,7 @@
       throw new ApiError('old_script_stock', { version: S.ver[store.id] || 0 });
     }
     if (/^sift_/.test(action) && (S.ver[store.id] || 0) < 6) throw new ApiError('old_script_sift', { version: S.ver[store.id] || 0 });
+    if (/^returns?_/.test(action) && (S.ver[store.id] || 0) < 10) throw new ApiError('old_script_returns', { version: S.ver[store.id] || 0 });
     if (action === 'catalog' && (S.ver[store.id] || 0) < 9) throw new ApiError('old_script_manual', { version: S.ver[store.id] || 0 });
     if (action === 'order_add' && (S.ver[store.id] || 0) < 8) throw new ApiError('old_script_manual', { version: S.ver[store.id] || 0 });
     // the first list after an update stamps order numbers and colours column H: give Google more time
@@ -152,6 +153,8 @@
       case 'network': return 'لا يوجد اتصال بالإنترنت أو تعذّر الوصول إلى سكربت Google.';
       case 'wrong_store': return 'هذا الرابط يشغّل سكربت متجر آخر (' + d.got + ' بدل ' + d.want + '). في مشروع المتجر الرئيسي ضع all-orders.gs + admin-api.gs فقط، وفي مشروع البانس crimping-pliers-orders.gs + admin-api.gs فقط، ثم أعد النشر.';
       case 'forbidden': return 'هذا الحساب لا يملك صلاحية هذا الإجراء.';
+      case 'old_script_returns': return 'المرتجعات تحتاج النسخة الجديدة من sift-api.gs و admin-api.gs في Google Apps Script (ثم Deploy › New version).';
+      case 'ret_unknown': return 'هذا الطرد غير موجود في المرتجعات.';
       case 'old_script_manual': return 'الطلب اليدوي يحتاج النسخة الجديدة من admin-api.gs في Google Apps Script (ثم Deploy › New version).';
       case 'old_script_sift': return 'ربط SIFT يحتاج النسخة الجديدة من سكربت Google (النسخة الحالية ' + (d.version || '?') + '): أضف sift-api.gs والنسخ الجديدة من admin-api.gs وملف الطلبات، ثم Deploy › New version.';
       case 'sift': return 'SIFT: ' + (d.message || 'خطأ');

@@ -334,6 +334,41 @@ function stockMatch_(text, products) {
  * Called by adminUpdate_ (admin-api.gs) inside its lock when an order's status changes.
  * r = the order row (A..P), status = its new status. Returns { cell, note } for column P / the history, or null.
  */
+/** Returned parcel scanned in the panel › المرتجعات: its items go back into the depot (once). */
+function stockReturnIn_(r, at) {
+  var state = {};
+  try { state = JSON.parse(r[ADMIN_COL.stock - 1] || '{}') || {}; } catch (err) { state = {}; }
+  if (state.state !== 'out') return { cell: '', note: state.state === 'back' ? 'المخزون أُرجع من قبل' : 'لم يُخصم من المخزون عند الشحن، فلم يُضف شيء' };
+  var orderId = String(r[ADMIN_COL.id - 1] || '');
+  var prods = stockProducts_();
+  var back = [];
+  (state.items || []).forEach(function (it) {
+    var pp = stockFind_(prods, it.id);
+    if (!pp) return;
+    stockApply_(pp, 'depot', it.qty);
+    stockLog_('مرتجع مستلم', pp, it.qty, '', 'depot', 'الموقع', orderId, 'مرتجع');
+    back.push(pp.name + ' × ' + it.qty);
+  });
+  return { cell: JSON.stringify({ state: 'back', items: state.items || [], ret: at }), note: 'أُرجع إلى المستودع: ' + back.join('، ') };
+}
+/** Undo of a scan made by mistake: the items leave the depot again. */
+function stockReturnUndo_(r, at) {
+  var state = {};
+  try { state = JSON.parse(r[ADMIN_COL.stock - 1] || '{}') || {}; } catch (err) { state = {}; }
+  if (state.state !== 'back' || !state.ret) return null;
+  var orderId = String(r[ADMIN_COL.id - 1] || '');
+  var prods = stockProducts_();
+  var names = [];
+  (state.items || []).forEach(function (it) {
+    var pp = stockFind_(prods, it.id);
+    if (!pp) return;
+    stockApply_(pp, 'depot', -it.qty);
+    stockLog_('إلغاء استلام مرتجع', pp, it.qty, 'depot', '', 'الموقع', orderId, 'مرتجع');
+    names.push(pp.name + ' × ' + it.qty);
+  });
+  return { cell: JSON.stringify({ state: 'out', items: state.items || [] }), note: 'خُصم من المستودع من جديد: ' + names.join('، ') };
+}
+
 function stockOrderHook_(r, status, at) {
   var state = {};
   try { state = JSON.parse(r[ADMIN_COL.stock - 1] || '{}') || {}; } catch (err) { state = {}; }
@@ -360,7 +395,8 @@ function stockOrderHook_(r, status, at) {
     });
     return { cell: JSON.stringify({ state: 'out', items: items }), note: 'خُصم من المستودع: ' + names.join('، ') };
   }
-  if (!shipped && out) {
+  // « مرتجع »: the parcel is still on its way back — it comes back into the depot when it is scanned (stockReturnIn_)
+  if (!shipped && out && status !== 'مرتجع') {
     var prods = stockProducts_();
     var back = [];
     (state.items || []).forEach(function (it) {

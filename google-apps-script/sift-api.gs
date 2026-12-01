@@ -322,6 +322,8 @@ function siftSyncTrigger() { siftSync_(false); }
 
 // ---------- admin actions (panel › التوصيل) ----------
 function siftApi_(d, auth) {
+  var rt = retApi_(d, auth);   // returns (المرتجعات)
+  if (rt) return rt;
   if (SIFT_ACTIONS.indexOf(d.action) < 0) return null;
   if (auth.role !== 'admin' && !(d.action === 'sift_push' && adminCan_(auth, 'orders'))) return { ok: false, error: 'forbidden' };
   var props = PropertiesService.getScriptProperties();
@@ -387,4 +389,203 @@ function siftApi_(d, auth) {
     }
   }
   return null;
+}
+
+// ---------- returns (panel › المرتجعات): parcels on their way back, scanned when they arrive ----------
+/*
+ * The list = SIFT orders in a return state (refused, return_pending « Retour demandé », returning…, returned) of the
+ * last 60 days — also the ones created by hand on SIFT's website — plus the sheet's orders set to « مرتجع ».
+ * Scanning the parcel (its tracking number, or our order number) records it in the « Retours » tab
+ * (date · who) and, for the main store, puts the items back into the depot (stock-api.gs › stockReturnIn_).
+ * Until then a returned order stays out of the stock: returns count only once they are really back.
+ */
+var RET_SIFT = ['refused', 'return_pending', 'returning_to_hub', 'return_at_hub', 'return_scheduled', 'return_out_for_delivery',
+  'return_delivery_failed', 'return_handed_over', 'returned'];
+var RET_SHEET = 'Retours';
+var RET_HEAD = ['Tracking', 'Order ID', 'Name', 'Phone', 'City', 'Product', 'Amount', 'SIFT status', 'Received at', 'By'];
+var RET_ACTIONS = ['returns_list', 'return_receive', 'return_undo'];
+
+function retNorm_(s) { return String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+
+function retSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(RET_SHEET);
+  if (!sh) sh = ss.insertSheet(RET_SHEET);
+  if (sh.getLastRow() < 1) sh.getRange(1, 1, 1, RET_HEAD.length).setValues([RET_HEAD]).setFontWeight('bold');
+  return sh;
+}
+/** Received parcels: { CODE: { row, at, by } } — keyed by tracking number and by order number. */
+function retReceived_(sh) {
+  var out = {};
+  var last = sh.getLastRow();
+  if (last < 2) return out;
+  sh.getRange(2, 1, last - 1, RET_HEAD.length).getValues().forEach(function (r, i) {
+    var e = { row: i + 2, at: r[8] instanceof Date ? Utilities.formatDate(r[8], ADMIN_TZ, 'dd/MM/yyyy HH:mm') : String(r[8] || ''), by: String(r[9] || '') };
+    if (retNorm_(r[0])) out[retNorm_(r[0])] = e;
+    if (retNorm_(r[1]) && !out[retNorm_(r[1])]) out[retNorm_(r[1])] = e;
+  });
+  return out;
+}
+
+/** SIFT orders in a return state, updated in the last 60 days (cached 2 minutes). */
+function retSiftItems_(fresh) {
+  if (!siftKey_()) return { items: [] };
+  var cache = CacheService.getScriptCache();
+  if (!fresh) { var c = cache.get('ret_sift'); if (c) { try { return JSON.parse(c); } catch (err) {} } }
+  var since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+  var items = [], cursor = '', pages = 0;
+  do {
+    var res = siftFetch_('get', '/orders?limit=100&updatedFrom=' + since + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+    if (!res.ok) return { items: items, error: siftErrText_(res.error, res.message) };
+    (res.data.items || []).forEach(function (o) {
+      var ship = o.shipment || {};
+      if (RET_SIFT.indexOf(ship.status || '') < 0) return;
+      var rc = o.recipient || {};
+      items.push({ siftId: o.id, tracking: o.trackingNumber || '', no: o.customOrderNo || '', name: rc.name || '', phone: rc.phone || '', city: rc.city || o.catalogCityName || '',
+        product: o.description || (o.items || []).map(function (x) { return x.name + (x.quantity > 1 ? ' × ' + x.quantity : ''); }).join(' + '),
+        total: Math.round(o.codAmountCents || 0) / 100, sift: ship.status, raw: ship.rawStatusLabel || '', at: ship.statusChangedAt || o.updatedAt || '' });
+    });
+    cursor = res.data.nextCursor || '';
+    pages++;
+  } while (cursor && pages < 30);
+  var out = { items: items };
+  try { cache.put('ret_sift', JSON.stringify(out), 120); } catch (err) {}
+  return out;
+}
+
+/** The returns of this store: SIFT returns + sheet rows set to « مرتجع », each marked received or not. */
+function retList_(fresh) {
+  var sift = retSiftItems_(fresh);
+  var sheet = adminSheet_();
+  var last = sheet.getLastRow();
+  var values = last > 1 ? sheet.getRange(2, 1, last - 1, ADMIN_TOTAL_COLS).getValues() : [];
+  var byKey = {};
+  values.forEach(function (r, i) {
+    if (adminIsEmptyRow_(r)) return;
+    var s = siftState_(r[SIFT_COL - 1]);
+    [r[ADMIN_COL.id - 1], s.tracking, s.id].forEach(function (k) { if (retNorm_(k)) byKey[retNorm_(k)] = i; });
+  });
+  var rec = retReceived_(retSheet_());
+  var list = [], seen = {};
+  function add(e, i) {
+    if (i >= 0) {
+      var r = values[i];
+      seen[i] = true;
+      e.id = String(r[ADMIN_COL.id - 1] || ''); e.row = i + 2; e.status = adminStatus_(r[ADMIN_COL.status - 1]);
+      e.name = String(r[1] || '').trim() || e.name; e.phone = String(r[3] || '').trim() || e.phone; e.city = String(r[2] || '').trim() || e.city;
+      e.product = String(r[4] || '').trim() || e.product; e.qty = Math.max(1, parseInt(r[5], 10) || 1);
+      var t = parseFloat(String(r[6] == null ? '' : r[6]).replace(',', '.')); if (!isNaN(t)) e.total = t;
+      e.linked = true;
+    }
+    var got = rec[retNorm_(e.tracking)] || rec[retNorm_(e.id)];
+    e.received = got ? { at: got.at, by: got.by } : null;
+    e.code = e.tracking || e.id || e.no || '';
+    e.label = e.sift ? (SIFT_LABELS[e.sift] || e.sift) : '';
+    list.push(e);
+  }
+  sift.items.forEach(function (it) {
+    var hit = [it.no, it.tracking, it.siftId].map(retNorm_).filter(function (k) { return k && byKey[k] != null; })[0];
+    add({ tracking: it.tracking, no: it.no, id: it.no, name: it.name, phone: it.phone, city: it.city, product: it.product, qty: 1, total: it.total,
+      sift: it.sift, raw: it.raw, at: it.at, linked: false }, hit ? byKey[hit] : -1);
+  });
+  values.forEach(function (r, i) {
+    if (seen[i] || adminIsEmptyRow_(r)) return;
+    var s = siftState_(r[SIFT_COL - 1]);
+    if (adminStatus_(r[ADMIN_COL.status - 1]) !== 'مرتجع' && RET_SIFT.indexOf(s.status) < 0) return;
+    add({ tracking: s.tracking || '', sift: s.status || '', at: s.statusAt || adminFmt_(r[ADMIN_COL.updated - 1]) }, i);
+  });
+  return { list: list, siftError: sift.error || '' };
+}
+
+function retFind_(list, code) {
+  var c = retNorm_(code);
+  if (!c) return null;
+  return list.filter(function (e) { return retNorm_(e.tracking) === c || retNorm_(e.id) === c || retNorm_(e.no) === c; })[0] || null;
+}
+
+function retReceive_(d, auth) {
+  var who = auth && auth.role !== 'admin' ? auth.name : 'المدير';
+  var e = retFind_(retList_(false).list, d.code) || retFind_(retList_(true).list, d.code);
+  if (!e) return { ok: false, error: 'ret_unknown' };
+  if (e.received) return { ok: true, already: true, ret: e };
+  var lock = adminLock_();
+  if (!lock) return { ok: false, error: 'busy' };
+  var at = Utilities.formatDate(new Date(), ADMIN_TZ, 'dd/MM/yyyy HH:mm');
+  var stockNote = '';
+  try {
+    var sh = retSheet_();
+    var rec = retReceived_(sh);
+    if (rec[retNorm_(e.tracking)] || rec[retNorm_(e.id)]) return { ok: true, already: true, ret: e };
+    sh.appendRow([e.tracking, e.id || '', e.name, e.phone, e.city, e.product, e.total, e.label || '', at, who]);
+    if (e.row) {
+      var sheet = adminSheet_();
+      var r = sheet.getRange(e.row, 1, 1, ADMIN_TOTAL_COLS).getValues()[0];
+      if (String(r[ADMIN_COL.id - 1]) === String(e.id)) {
+        var hist = adminHist_(r[ADMIN_COL.hist - 1]);
+        var cur = adminStatus_(r[ADMIN_COL.status - 1]);
+        if (cur !== 'مرتجع') {
+          hist.push({ at: at, from: cur, to: 'مرتجع', who: who });
+          sheet.getRange(e.row, ADMIN_COL.status).setValue('مرتجع');
+          e.status = 'مرتجع';
+        }
+        if (typeof stockReturnIn_ === 'function') {
+          var sk = stockReturnIn_(r, at);
+          if (sk) { if (sk.cell) sheet.getRange(e.row, ADMIN_COL.stock).setValue(sk.cell); stockNote = sk.note; }
+        }
+        hist.push({ at: at, note: 'استُلم المرتجع في المستودع — ' + who + (stockNote ? ' · ' + stockNote : '') });
+        sheet.getRange(e.row, ADMIN_COL.updated, 1, 2).setValues([[at, JSON.stringify(hist.slice(-50))]]);
+      }
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  e.received = { at: at, by: who };
+  return { ok: true, ret: e, stock: stockNote };
+}
+
+/** A parcel scanned by mistake: removes it from « Retours » and takes its items out of the depot again. */
+function retUndo_(d, auth) {
+  var who = auth && auth.role !== 'admin' ? auth.name : 'المدير';
+  var c = retNorm_(d.code);
+  if (!c) return { ok: false, error: 'ret_unknown' };
+  var lock = adminLock_();
+  if (!lock) return { ok: false, error: 'busy' };
+  var stockNote = '';
+  try {
+    var sh = retSheet_();
+    var got = retReceived_(sh)[c];
+    if (!got) return { ok: false, error: 'ret_unknown' };
+    var rr = sh.getRange(got.row, 1, 1, RET_HEAD.length).getValues()[0];
+    sh.deleteRow(got.row);
+    var id = String(rr[1] || '').trim();
+    if (id) {
+      var sheet = adminSheet_();
+      var last = sheet.getLastRow();
+      var col = last > 1 ? sheet.getRange(2, ADMIN_COL.id, last - 1, 1).getValues() : [];
+      for (var i = 0; i < col.length; i++) {
+        if (String(col[i][0]).trim() !== id) continue;
+        var row = i + 2;
+        var r = sheet.getRange(row, 1, 1, ADMIN_TOTAL_COLS).getValues()[0];
+        var at = Utilities.formatDate(new Date(), ADMIN_TZ, 'dd/MM/yyyy HH:mm');
+        if (typeof stockReturnUndo_ === 'function') {
+          var sk = stockReturnUndo_(r, at);
+          if (sk) { sheet.getRange(row, ADMIN_COL.stock).setValue(sk.cell); stockNote = sk.note; }
+        }
+        var hist = adminHist_(r[ADMIN_COL.hist - 1]);
+        hist.push({ at: at, note: 'إلغاء استلام المرتجع — ' + who + (stockNote ? ' · ' + stockNote : '') });
+        sheet.getRange(row, ADMIN_COL.updated, 1, 2).setValues([[at, JSON.stringify(hist.slice(-50))]]);
+        break;
+      }
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true, stock: stockNote };
+}
+
+function retApi_(d, auth) {
+  if (RET_ACTIONS.indexOf(d.action) < 0) return null;
+  if (d.action === 'returns_list') { var l = retList_(!!d.fresh); return { ok: true, returns: l.list, siftError: l.siftError }; }
+  if (d.action === 'return_receive') return retReceive_(d, auth);
+  return retUndo_(d, auth);
 }
