@@ -131,7 +131,8 @@
     const retIn = root.querySelector('#retCode'), retTyped = retIn ? retIn.value : '', retFocus = retIn && document.activeElement === retIn;
     root.innerHTML = errBox + body + (S.modal ? modalHtml() : '');
     restoreForm(keep);
-    if (camEl) { const slot = root.querySelector('#retCam'); if (slot) slot.replaceWith(camEl); }
+    // keep the running camera (its video element) across redraws — and show it: the old box may still be the hidden one
+    if (camEl) { const slot = root.querySelector('#retCam'); if (slot) { slot.replaceWith(camEl); camEl.hidden = false; } }
     const ni = root.querySelector('#retCode'); if (ni) { ni.value = retTyped && S.retMsg && S.retMsg.k === 'wait' ? '' : retTyped; if (retFocus) ni.focus(); }
   }
   // keep what is being typed in the sale form when the screen is redrawn
@@ -365,11 +366,19 @@
 
   // ===== المرتجعات: parcels on their way back, scanned (camera / scanner / typed) when they arrive =====
   const normCode = (s) => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  // a label's QR code may hold a link or several fields: take the tracking number (MA020686994708), our order number
+  // (PR-1234 / PE-1328) or SIFT's order id out of it; plain text is used as it is
+  function pickCode(text) {
+    const t = String(text == null ? '' : text).trim();
+    let s = t; try { s = decodeURIComponent(t); } catch (e) {}
+    const m = s.match(/(?:^|[^A-Z0-9])([A-Z]{2}\d{9,14}(?:[A-Z]{2})?)(?![A-Z0-9])/i) || s.match(/(?:^|[^A-Z0-9])(P[RE]-?\d{3,7})(?![0-9])/i) || s.match(/(?:^|[^0-9a-f])([0-9a-f]{24})(?![0-9a-f])/i);
+    return m ? m[1] : t;
+  }
   const storeLabel = (id) => (P.stores.find((x) => x.id === id) || {}).label || id;
   function retStores() { return P.stores.filter((st) => P.isConnected(st.id)); }
   function retFind(code) {
     const c = normCode(code);
-    return c ? S.rets.find((e) => [e.tracking, e.id, e.no].some((k) => normCode(k) === c)) : null;
+    return c ? S.rets.find((e) => [e.tracking, e.id, e.no, e.siftId].some((k) => normCode(k) === c)) : null;
   }
   function returnsHtml() {
     if (!S.loaded.returns) return loading('المرتجعات');
@@ -420,9 +429,10 @@
   }
   let lastScan = { code: '', t: 0 };
   async function receive(code, storeHint) {
-    const c = normCode(code);
+    const scanned = String(code == null ? '' : code).trim();
+    const c = normCode(pickCode(scanned));
     if (!c) return;
-    if (c === lastScan.code && Date.now() - lastScan.t < 4000) return;   // the camera sees the same label again
+    if (c === lastScan.code && Date.now() - lastScan.t < 15000) return;   // the camera keeps seeing the same label (typed / button scans reset this)
     lastScan = { code: c, t: Date.now() };
     const hit = retFind(c);
     const order = storeHint ? [storeHint] : hit ? [hit.store] : retStores().map((s) => s.id);
@@ -442,7 +452,7 @@
       if (cur) cur.received = e.received; else S.rets.unshift(Object.assign(e, { store: done.store }));
       if (!done.already) P.reloadOrders();
     } else {
-      S.retMsg = { k: 'bad', t: '✕ ' + c + ': ' + (lastErr ? err(lastErr) : 'غير موجود'), s: lastErr && lastErr.code === 'ret_unknown' ? 'ليس في قائمة المرتجعات (تحقق من الرقم، أو اضغط «تحديث من SIFT»).' : '' };
+      S.retMsg = { k: 'bad', t: '✕ ' + c + ': ' + (lastErr ? err(lastErr) : 'غير موجود'), s: (lastErr && lastErr.code === 'ret_unknown' ? 'ليس في قائمة المرتجعات (تحقق من الرقم، أو اضغط «تحديث من SIFT»).' : '') + (scanned !== c ? ' · المقروء: ' + scanned.slice(0, 120) : '') };
       beep(false, true);
     }
     render();
@@ -483,7 +493,8 @@
       await loadScanLib();
       const F = window.Html5QrcodeSupportedFormats;
       cam = new window.Html5Qrcode('retCam', { formatsToSupport: [F.CODE_128, F.CODE_39, F.CODE_93, F.EAN_13, F.ITF, F.CODABAR, F.QR_CODE, F.DATA_MATRIX], experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false });
-      await cam.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.min(w * 0.9, 420), height: Math.min(h * 0.45, 160) }) }, (text) => receive(text), () => {});
+      // square scan window: SIFT labels carry a QR code (barcodes fit too)
+      await cam.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => { const s = Math.floor(Math.min(w, h) * 0.8); return { width: s, height: s }; } }, (text) => receive(text), () => {});
     } catch (e) {
       S.cam = false; cam = null;
       toast(e && e.message === 'lib' ? 'تعذّر تحميل قارئ الباركود. تحقق من الإنترنت.' : 'لم يُسمح بالكاميرا أو لا توجد كاميرا. اسمح للموقع باستعمال الكاميرا ثم أعد المحاولة.', true);
