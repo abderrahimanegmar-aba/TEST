@@ -415,7 +415,29 @@ function retSheet_() {
   if (!sh) sh = ss.insertSheet(RET_SHEET);
   if (sh.getLastRow() < 1) sh.getRange(1, 1, 1, RET_HEAD.length).setValues([RET_HEAD]).setFontWeight('bold');
   else if (!String(sh.getRange(1, RET_HEAD.length).getValue() || '').trim()) sh.getRange(1, RET_HEAD.length).setValue(RET_HEAD[RET_HEAD.length - 1]).setFontWeight('bold');
+  retFixDates_(sh);
   return sh;
+}
+/**
+ * Once: the first version wrote « Received at » as text (01/12/2026 15:43), which Google Sheets read month-first
+ * (12 January). Those cells are dates whose day and month are swapped: put them back.
+ */
+function retFixDates_(sh) {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('RET_DATES_FIXED') === '1') return;
+  var last = sh.getLastRow();
+  if (last >= 2) {
+    var rng = sh.getRange(2, 9, last - 1, 1);
+    var vals = rng.getValues().map(function (r) {
+      var v = r[0];
+      if (!(v instanceof Date) || isNaN(v.getTime())) return [v];
+      var p = Utilities.formatDate(v, ADMIN_TZ, 'dd/MM/yyyy HH:mm').match(/^(\d\d)\/(\d\d)\/(\d{4}) (\d\d):(\d\d)$/);
+      if (!p || Number(p[1]) > 12) return [v];
+      return [Utilities.parseDate(p[2] + '/' + p[1] + '/' + p[3] + ' ' + p[4] + ':' + p[5], ADMIN_TZ, 'dd/MM/yyyy HH:mm')];
+    });
+    rng.setValues(vals).setNumberFormat('dd/MM/yyyy HH:mm');
+  }
+  props.setProperty('RET_DATES_FIXED', '1');
 }
 /** Received parcels: { CODE: { row, at, by } } — keyed by tracking number and by order number. */
 function retReceived_(sh) {
@@ -529,7 +551,9 @@ function retReceive_(d, auth) {
       if (typeof stockReturnAdd_ === 'function') { var ad = stockReturnAdd_(list, e.tracking || e.id); stockNote = ad.note; stockCell = JSON.stringify({ loc: 'shop', items: ad.items }); }
       else { need = list; stockCell = JSON.stringify({ loc: 'shop', via: 'main', list: list }); }
     }
-    sh.appendRow([e.tracking, e.id || '', e.name, e.phone, e.city, e.product, e.total, e.label || '', at, who, stockCell]);
+    // the date goes in as a real date: typed as text, Google Sheets reads 01/12 month-first (12 January)
+    sh.appendRow([e.tracking, e.id || '', e.name, e.phone, e.city, e.product, e.total, e.label || '', new Date(), who, stockCell]);
+    sh.getRange(sh.getLastRow(), 9).setNumberFormat('dd/MM/yyyy HH:mm');
     if (e.row) {
       var sheet = adminSheet_();
       var r = sheet.getRange(e.row, 1, 1, ADMIN_TOTAL_COLS).getValues()[0];
