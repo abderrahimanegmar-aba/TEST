@@ -402,8 +402,10 @@ function siftApi_(d, auth) {
 var RET_SIFT = ['refused', 'return_pending', 'returning_to_hub', 'return_at_hub', 'return_scheduled', 'return_out_for_delivery',
   'return_delivery_failed', 'return_handed_over', 'returned'];
 var RET_SHEET = 'Retours';
-var RET_HEAD = ['Tracking', 'Order ID', 'Name', 'Phone', 'City', 'Product', 'Amount', 'SIFT status', 'Received at', 'By'];
-var RET_ACTIONS = ['returns_list', 'return_receive', 'return_undo'];
+var RET_HEAD = ['Tracking', 'Order ID', 'Name', 'Phone', 'City', 'Product', 'Amount', 'SIFT status', 'Received at', 'By', 'Stock'];
+var RET_ACTIONS = ['returns_list', 'return_receive', 'return_undo', 'returns_hide'];
+// parcels taken off the list (« إخفاء »): their codes, so old returns already dealt with stop showing — they can still be scanned
+function retHidden_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('RET_HIDDEN') || '[]') || []; } catch (err) { return []; } }
 
 function retNorm_(s) { return String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
 
@@ -412,7 +414,30 @@ function retSheet_() {
   var sh = ss.getSheetByName(RET_SHEET);
   if (!sh) sh = ss.insertSheet(RET_SHEET);
   if (sh.getLastRow() < 1) sh.getRange(1, 1, 1, RET_HEAD.length).setValues([RET_HEAD]).setFontWeight('bold');
+  else if (!String(sh.getRange(1, RET_HEAD.length).getValue() || '').trim()) sh.getRange(1, RET_HEAD.length).setValue(RET_HEAD[RET_HEAD.length - 1]).setFontWeight('bold');
+  retFixDates_(sh);
   return sh;
+}
+/**
+ * Once: the first version wrote « Received at » as text (01/12/2026 15:43), which Google Sheets read month-first
+ * (12 January). Those cells are dates whose day and month are swapped: put them back.
+ */
+function retFixDates_(sh) {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('RET_DATES_FIXED') === '1') return;
+  var last = sh.getLastRow();
+  if (last >= 2) {
+    var rng = sh.getRange(2, 9, last - 1, 1);
+    var vals = rng.getValues().map(function (r) {
+      var v = r[0];
+      if (!(v instanceof Date) || isNaN(v.getTime())) return [v];
+      var p = Utilities.formatDate(v, ADMIN_TZ, 'dd/MM/yyyy HH:mm').match(/^(\d\d)\/(\d\d)\/(\d{4}) (\d\d):(\d\d)$/);
+      if (!p || Number(p[1]) > 12) return [v];
+      return [Utilities.parseDate(p[2] + '/' + p[1] + '/' + p[3] + ' ' + p[4] + ':' + p[5], ADMIN_TZ, 'dd/MM/yyyy HH:mm')];
+    });
+    rng.setValues(vals).setNumberFormat('dd/MM/yyyy HH:mm');
+  }
+  props.setProperty('RET_DATES_FIXED', '1');
 }
 /** Received parcels: { CODE: { row, at, by } } — keyed by tracking number and by order number. */
 function retReceived_(sh) {
@@ -420,7 +445,7 @@ function retReceived_(sh) {
   var last = sh.getLastRow();
   if (last < 2) return out;
   sh.getRange(2, 1, last - 1, RET_HEAD.length).getValues().forEach(function (r, i) {
-    var e = { row: i + 2, at: r[8] instanceof Date ? Utilities.formatDate(r[8], ADMIN_TZ, 'dd/MM/yyyy HH:mm') : String(r[8] || ''), by: String(r[9] || '') };
+    var e = { row: i + 2, at: r[8] instanceof Date ? Utilities.formatDate(r[8], ADMIN_TZ, 'dd/MM/yyyy HH:mm') : String(r[8] || ''), by: String(r[9] || ''), stock: String(r[10] || '') };
     if (retNorm_(r[0])) out[retNorm_(r[0])] = e;
     if (retNorm_(r[1]) && !out[retNorm_(r[1])]) out[retNorm_(r[1])] = e;
   });
@@ -443,6 +468,7 @@ function retSiftItems_(fresh) {
       var rc = o.recipient || {};
       items.push({ siftId: o.id, tracking: o.trackingNumber || '', no: o.customOrderNo || '', name: rc.name || '', phone: rc.phone || '', city: rc.city || o.catalogCityName || '',
         product: o.description || (o.items || []).map(function (x) { return x.name + (x.quantity > 1 ? ' × ' + x.quantity : ''); }).join(' + '),
+        items: (o.items || []).map(function (x) { return { name: x.name || '', qty: x.quantity || 1 }; }),
         total: Math.round(o.codAmountCents || 0) / 100, sift: ship.status, raw: ship.rawStatusLabel || '', at: ship.statusChangedAt || o.updatedAt || '' });
     });
     cursor = res.data.nextCursor || '';
@@ -466,6 +492,7 @@ function retList_(fresh) {
     [r[ADMIN_COL.id - 1], s.tracking, s.id].forEach(function (k) { if (retNorm_(k)) byKey[retNorm_(k)] = i; });
   });
   var rec = retReceived_(retSheet_());
+  var hid = {}; retHidden_().forEach(function (k) { hid[k] = true; });
   var list = [], seen = {};
   function add(e, i) {
     if (i >= 0) {
@@ -480,12 +507,13 @@ function retList_(fresh) {
     var got = rec[retNorm_(e.tracking)] || rec[retNorm_(e.id)];
     e.received = got ? { at: got.at, by: got.by } : null;
     e.code = e.tracking || e.id || e.no || '';
+    if (!e.received && (hid[retNorm_(e.tracking)] || hid[retNorm_(e.id)])) e.hidden = true;
     e.label = e.sift ? (SIFT_LABELS[e.sift] || e.sift) : '';
     list.push(e);
   }
   sift.items.forEach(function (it) {
     var hit = [it.no, it.tracking, it.siftId].map(retNorm_).filter(function (k) { return k && byKey[k] != null; })[0];
-    add({ siftId: it.siftId, tracking: it.tracking, no: it.no, id: it.no, name: it.name, phone: it.phone, city: it.city, product: it.product, qty: 1, total: it.total,
+    add({ siftId: it.siftId, items: it.items, tracking: it.tracking, no: it.no, id: it.no, name: it.name, phone: it.phone, city: it.city, product: it.product, qty: 1, total: it.total,
       sift: it.sift, raw: it.raw, at: it.at, linked: false }, hit ? byKey[hit] : -1);
   });
   values.forEach(function (r, i) {
@@ -516,7 +544,16 @@ function retReceive_(d, auth) {
     var sh = retSheet_();
     var rec = retReceived_(sh);
     if (rec[retNorm_(e.tracking)] || rec[retNorm_(e.id)]) return { ok: true, already: true, ret: e };
-    sh.appendRow([e.tracking, e.id || '', e.name, e.phone, e.city, e.product, e.total, e.label || '', at, who]);
+    var stockCell = '', need = null;
+    if (!e.row) {
+      // not an order of our sheet (created on SIFT's website): its items go into the shop
+      var list = (e.items && e.items.length) ? e.items : [{ name: e.product, qty: e.qty || 1 }];
+      if (typeof stockReturnAdd_ === 'function') { var ad = stockReturnAdd_(list, e.tracking || e.id); stockNote = ad.note; stockCell = JSON.stringify({ loc: 'shop', items: ad.items }); }
+      else { need = list; stockCell = JSON.stringify({ loc: 'shop', via: 'main', list: list }); }
+    }
+    // the date goes in as a real date: typed as text, Google Sheets reads 01/12 month-first (12 January)
+    sh.appendRow([e.tracking, e.id || '', e.name, e.phone, e.city, e.product, e.total, e.label || '', new Date(), who, stockCell]);
+    sh.getRange(sh.getLastRow(), 9).setNumberFormat('dd/MM/yyyy HH:mm');
     if (e.row) {
       var sheet = adminSheet_();
       var r = sheet.getRange(e.row, 1, 1, ADMIN_TOTAL_COLS).getValues()[0];
@@ -531,6 +568,10 @@ function retReceive_(d, auth) {
         if (typeof stockReturnIn_ === 'function') {
           var sk = stockReturnIn_(r, at);
           if (sk) { if (sk.cell) sheet.getRange(e.row, ADMIN_COL.stock).setValue(sk.cell); stockNote = sk.note; }
+        } else {
+          // pliers store: no stock here — the panel adds it to the main store's shop (return_stock)
+          need = [{ name: String(r[4] || ''), qty: Math.max(1, parseInt(r[5], 10) || 1) }].concat(adminSd_(r[ADMIN_COL.sd - 1], r[4]) && !ADMIN_SD_RE.test(String(r[4] || '')) ? [{ name: 'SD', qty: Math.max(1, parseInt(r[5], 10) || 1), sd: true }] : []);
+          sh.getRange(sh.getLastRow(), RET_HEAD.length).setValue(JSON.stringify({ loc: 'shop', via: 'main', list: need }));
         }
         hist.push({ at: at, note: 'استُلم المرتجع في المستودع — ' + who + (stockNote ? ' · ' + stockNote : '') });
         sheet.getRange(e.row, ADMIN_COL.updated, 1, 2).setValues([[at, JSON.stringify(hist.slice(-50))]]);
@@ -540,7 +581,7 @@ function retReceive_(d, auth) {
     lock.releaseLock();
   }
   e.received = { at: at, by: who };
-  return { ok: true, ret: e, stock: stockNote };
+  return { ok: true, ret: e, stock: stockNote, needStock: need };
 }
 
 /** A parcel scanned by mistake: removes it from « Retours » and takes its items out of the depot again. */
@@ -550,13 +591,19 @@ function retUndo_(d, auth) {
   if (!c) return { ok: false, error: 'ret_unknown' };
   var lock = adminLock_();
   if (!lock) return { ok: false, error: 'busy' };
-  var stockNote = '';
+  var stockNote = '', unStock = null;
   try {
     var sh = retSheet_();
     var got = retReceived_(sh)[c];
     if (!got) return { ok: false, error: 'ret_unknown' };
     var rr = sh.getRange(got.row, 1, 1, RET_HEAD.length).getValues()[0];
     sh.deleteRow(got.row);
+    var sc = {}; try { sc = JSON.parse(String(rr[10] || '') || '{}') || {}; } catch (err) { sc = {}; }
+    if (sc.via === 'main') unStock = sc.list || [];
+    else if (sc.loc === 'shop' && (sc.items || []).length && typeof stockReturnMove_ === 'function') {
+      var un = stockReturnMove_(sc.items, -1, String(rr[0] || rr[1] || ''), stockProducts_());
+      if (un.length) stockNote = 'خُصم من المحل: ' + un.join('، ');
+    }
     var id = String(rr[1] || '').trim();
     if (id) {
       var sheet = adminSheet_();
@@ -580,12 +627,24 @@ function retUndo_(d, auth) {
   } finally {
     lock.releaseLock();
   }
-  return { ok: true, stock: stockNote };
+  return { ok: true, stock: stockNote, unStock: unStock };
+}
+
+/** « إخفاء »: the parcels still on the list (not scanned) stop showing. Admin only. */
+function retHide_(d) {
+  var codes = {};
+  retHidden_().forEach(function (k) { codes[k] = true; });
+  var n = 0;
+  retList_(false).list.forEach(function (e) { if (e.received || e.hidden) return; var k = retNorm_(e.tracking || e.id); if (k && !codes[k]) { codes[k] = true; n++; } });
+  if (d.show) { codes = {}; }
+  PropertiesService.getScriptProperties().setProperty('RET_HIDDEN', JSON.stringify(Object.keys(codes).slice(-550)));   // stays under the 9 KB property limit
+  return { ok: true, hidden: d.show ? 0 : n };
 }
 
 function retApi_(d, auth) {
   if (RET_ACTIONS.indexOf(d.action) < 0) return null;
   if (d.action === 'returns_list') { var l = retList_(!!d.fresh); return { ok: true, returns: l.list, siftError: l.siftError }; }
   if (d.action === 'return_receive') return retReceive_(d, auth);
+  if (d.action === 'returns_hide') return auth && auth.role === 'admin' ? retHide_(d) : { ok: false, error: 'forbidden' };
   return retUndo_(d, auth);
 }

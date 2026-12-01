@@ -46,7 +46,7 @@ var ADMIN_ACTION_PERMS = {
   stock_view: ['sales', 'sales_all', 'stock_view', 'stock_edit', 'products'],
   sale_add: ['sales'], sales_list: ['sales', 'sales_all'], sale_cancel: ['sales', 'sales_all'],
   stock_move: ['stock_edit'], moves_list: ['stock_view', 'stock_edit'], products_save: ['products'],
-  returns_list: ['orders', 'stock_view', 'stock_edit'], return_receive: ['orders', 'stock_edit'], return_undo: ['orders', 'stock_edit']
+  returns_list: ['orders', 'stock_view', 'stock_edit'], return_receive: ['orders', 'stock_edit'], return_undo: ['orders', 'stock_edit'], return_stock: ['orders', 'stock_edit']
 };
 var ADMIN_OUT_PERMS = null; // the signed-in account's permissions, added to every answer
 function adminPerms_(s) {
