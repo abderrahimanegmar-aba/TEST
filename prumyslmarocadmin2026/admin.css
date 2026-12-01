@@ -403,3 +403,24 @@ tr.is-off td, .seller-row.is-off { opacity: .55; }
 .perm-edit { flex-basis: 100%; display: grid; gap: 8px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
 .ptag { font-style: normal; display: inline-block; font-size: 11px; font-weight: 700; color: var(--accent); background: #e9ebf8; border-radius: 999px; padding: 0 8px; margin: 3px 0 0 4px; }
 @media (max-width: 760px) { .perm-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- returns (المرتجعات) ---------- */
+.ret-scan .ret-in { display: flex; gap: 8px; margin: 10px 0 6px; }
+.ret-scan .ret-in input { flex: 1; min-width: 0; font-size: 1.05rem; padding: 12px 14px; border: 1.5px solid var(--line, #d9dbe8); border-radius: 12px; background: #fff; letter-spacing: .04em; }
+.ret-scan .ret-in input:focus { outline: 2px solid var(--accent, #202895); outline-offset: 1px; }
+.ret-cam { margin-top: 10px; border-radius: 14px; overflow: hidden; background: #000; max-width: 520px; }
+.ret-cam video { width: 100% !important; display: block; }
+.ret-msg { margin-top: 10px; padding: 12px 14px; border-radius: 12px; display: flex; flex-direction: column; gap: 2px; font-size: .95rem; }
+.ret-msg span { font-size: .85rem; opacity: .85; }
+.ret-msg.ok { background: #e3f0e8; color: #17803f; }
+.ret-msg.warn { background: #f6eee0; color: #8a5800; }
+.ret-msg.bad { background: #fbe8e5; color: #b8321f; }
+.ret-msg.wait { background: #e4e5f2; color: #202895; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line, #d9dbe8); background: #fff; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: .85rem; cursor: pointer; }
+.chip b { margin-inline-start: 4px; }
+.chip.on { background: var(--accent, #202895); border-color: var(--accent, #202895); color: #fff; }
+.ret-q { min-width: 0; width: 220px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--line, #d9dbe8); border-radius: 10px; font: inherit; }
+tr.is-got td { opacity: .7; }
+.pill[data-k="ret"] { color: #7b3fb2; background: #efe8f6; }
+@media (max-width: 640px) { .ret-scan .ret-in { flex-direction: column; } .ret-q { width: 100%; } }
