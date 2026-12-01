@@ -485,14 +485,14 @@ function retList_(fresh) {
   }
   sift.items.forEach(function (it) {
     var hit = [it.no, it.tracking, it.siftId].map(retNorm_).filter(function (k) { return k && byKey[k] != null; })[0];
-    add({ tracking: it.tracking, no: it.no, id: it.no, name: it.name, phone: it.phone, city: it.city, product: it.product, qty: 1, total: it.total,
+    add({ siftId: it.siftId, tracking: it.tracking, no: it.no, id: it.no, name: it.name, phone: it.phone, city: it.city, product: it.product, qty: 1, total: it.total,
       sift: it.sift, raw: it.raw, at: it.at, linked: false }, hit ? byKey[hit] : -1);
   });
   values.forEach(function (r, i) {
     if (seen[i] || adminIsEmptyRow_(r)) return;
     var s = siftState_(r[SIFT_COL - 1]);
     if (adminStatus_(r[ADMIN_COL.status - 1]) !== 'مرتجع' && RET_SIFT.indexOf(s.status) < 0) return;
-    add({ tracking: s.tracking || '', sift: s.status || '', at: s.statusAt || adminFmt_(r[ADMIN_COL.updated - 1]) }, i);
+    add({ siftId: s.id || '', tracking: s.tracking || '', sift: s.status || '', at: s.statusAt || adminFmt_(r[ADMIN_COL.updated - 1]) }, i);
   });
   return { list: list, siftError: sift.error || '' };
 }
@@ -500,7 +500,7 @@ function retList_(fresh) {
 function retFind_(list, code) {
   var c = retNorm_(code);
   if (!c) return null;
-  return list.filter(function (e) { return retNorm_(e.tracking) === c || retNorm_(e.id) === c || retNorm_(e.no) === c; })[0] || null;
+  return list.filter(function (e) { return retNorm_(e.tracking) === c || retNorm_(e.id) === c || retNorm_(e.no) === c || retNorm_(e.siftId) === c; })[0] || null;
 }
 
 function retReceive_(d, auth) {
