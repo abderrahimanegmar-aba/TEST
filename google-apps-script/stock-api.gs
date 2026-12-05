@@ -16,6 +16,7 @@
 
 var STOCK_ACTIONS = ['return_stock', 'catalog', 'stock_view', 'products_save', 'stock_move', 'sale_add', 'sales_list', 'sale_cancel', 'moves_list'];
 var STOCK_LOCS = { depot: 'المستودع', shop: 'المحل', van: 'السيارة' };
+var STOCK_ORDER_LOC = 'shop';   // where shipped online orders are taken from
 var STOCK_LOC_COL = { depot: 7, shop: 8, van: 9 }; // G, H, I in « Products »
 var STOCK_SHEETS = {
   products: { name: 'Products', headers: ['Product ID', 'Name', 'Price', 'Active', 'Online names', 'SD card', 'Depot', 'Shop', 'Van', 'Updated'] },
@@ -434,27 +435,29 @@ function stockOrderHook_(r, status, at) {
       var sdp = products.filter(function (x) { return x.sd && x.active; })[0];
       if (sdp) items.push({ id: sdp.id, qty: qty });
     }
+    // online orders are prepared and handed to SIFT from the shop (المحل)
     var names = [];
     items.forEach(function (it) {
       var pp = stockFind_(products, it.id);
-      stockApply_(pp, 'depot', -it.qty);
-      stockLog_('طلب أونلاين', pp, it.qty, 'depot', '', 'الموقع', orderId, status);
+      stockApply_(pp, STOCK_ORDER_LOC, -it.qty);
+      stockLog_('طلب أونلاين', pp, it.qty, STOCK_ORDER_LOC, '', 'الموقع', orderId, status);
       names.push(pp.name + ' × ' + it.qty);
     });
-    return { cell: JSON.stringify({ state: 'out', items: items }), note: 'خُصم من المستودع: ' + names.join('، ') };
+    return { cell: JSON.stringify({ state: 'out', items: items, loc: STOCK_ORDER_LOC }), note: 'خُصم من ' + STOCK_LOCS[STOCK_ORDER_LOC] + ': ' + names.join('، ') };
   }
   // « مرتجع »: the parcel is still on its way back — it comes back into the depot when it is scanned (stockReturnIn_)
   if (!shipped && out && status !== 'مرتجع') {
     var prods = stockProducts_();
     var back = [];
+    var loc = STOCK_LOCS[state.loc] ? state.loc : 'depot';   // back where it was taken from (orders shipped before this change: the depot)
     (state.items || []).forEach(function (it) {
       var pp = stockFind_(prods, it.id);
       if (!pp) return;
-      stockApply_(pp, 'depot', it.qty);
-      stockLog_('إرجاع طلب أونلاين', pp, it.qty, '', 'depot', 'الموقع', orderId, status);
+      stockApply_(pp, loc, it.qty);
+      stockLog_('إرجاع طلب أونلاين', pp, it.qty, '', loc, 'الموقع', orderId, status);
       back.push(pp.name + ' × ' + it.qty);
     });
-    return { cell: JSON.stringify({ state: 'back', items: state.items || [] }), note: 'أُرجع إلى المستودع: ' + back.join('، ') };
+    return { cell: JSON.stringify({ state: 'back', items: state.items || [], loc: loc }), note: 'أُرجع إلى ' + STOCK_LOCS[loc] + ': ' + back.join('، ') };
   }
   return null;
 }

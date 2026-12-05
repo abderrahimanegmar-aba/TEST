@@ -425,3 +425,16 @@ tr.is-got td { opacity: .7; }
 .pill[data-k="ret"] { color: #7b3fb2; background: #efe8f6; }
 @media (max-width: 640px) { .ret-scan .ret-in { flex-direction: column; } .ret-q { width: 100%; } }
 .ret-bulk { margin-top: 10px; padding: 10px 12px; background: var(--frame, #f7f8fc); border-radius: 12px; gap: 10px; flex-wrap: wrap; }
+.c-name .c-src { display: block; font-size: .72rem; font-weight: 500; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.src-card .d-row { padding: 4px 0; font-size: .9rem; }
+.src-card .d-row + .d-row { border-top: 1px dashed var(--line); }
+.city-hint { display: block; min-height: 1em; margin-top: 3px; font-size: .75rem; }
+.city-hint.warn { color: #b07000; }
+
+/* dropdown with search (city, product) */
+.efld { position: relative; }
+.combo-box { position: absolute; inset-inline: 0; top: 100%; margin-top: 4px; z-index: 40; max-height: 260px; overflow-y: auto; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 28px rgba(15, 18, 64, .16); padding: 4px; }
+.combo-item { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; width: 100%; border: 0; background: none; padding: 9px 12px; border-radius: 8px; font: inherit; font-size: .9rem; text-align: start; cursor: pointer; color: var(--ink); }
+.combo-item small { color: var(--muted); font-size: .78rem; white-space: nowrap; }
+.combo-item.on, .combo-item:hover { background: var(--panel); }
+.combo-empty { padding: 10px 12px; color: var(--muted); font-size: .85rem; }

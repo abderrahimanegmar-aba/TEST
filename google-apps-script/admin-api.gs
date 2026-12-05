@@ -41,7 +41,7 @@ var ADMIN_PERMS = ['orders', 'orders_add', 'orders_money', 'sales', 'sales_all',
 var ADMIN_ROLE_PRESETS = { seller: ['sales'], confirmer: ['orders', 'orders_add'] };
 // an action is allowed when the account has ANY of these permissions ('auth' is always allowed)
 var ADMIN_ACTION_PERMS = {
-  list: ['orders'], update: ['orders'], sift_push: ['orders'], order_add: ['orders_add'],
+  list: ['orders'], update: ['orders'], sift_push: ['orders'], order_add: ['orders_add'], sift_cities: ['orders', 'orders_add'],
   catalog: ['orders', 'orders_add', 'sales', 'sales_all', 'stock_view', 'stock_edit', 'products'],
   stock_view: ['sales', 'sales_all', 'stock_view', 'stock_edit', 'products'],
   sale_add: ['sales'], sales_list: ['sales', 'sales_all'], sale_cancel: ['sales', 'sales_all'],
@@ -499,7 +499,9 @@ function adminRowToOrder_(r, rowNumber) {
     note: String(r[ADMIN_COL.note - 1] || ''),
     updated: adminFmt_(r[ADMIN_COL.updated - 1]),
     hist: adminHist_(r[ADMIN_COL.hist - 1]),
-    source: String(r[ADMIN_COL.source - 1] || ''),
+    // column N: « page · ad » from the website (e.g. guard-corps · Facebook Ads), or manual-<channel>
+    source: String(r[ADMIN_COL.source - 1] || '').split(' · ')[0].trim(),
+    ad: String(r[ADMIN_COL.source - 1] || '').split(' · ').slice(1).join(' · ').trim(),
     sd: adminSd_(r[ADMIN_COL.sd - 1], r[4]),
     stock: (function () { try { return (JSON.parse(r[ADMIN_COL.stock - 1] || '{}') || {}).state || ''; } catch (err) { return ''; } })(),
     sift: (function () {
@@ -608,7 +610,7 @@ function adminUpdate_(d, auth) {
     }
     // order data (B name · C city/address · D phone · E product · F quantity · G amount · O SD card)
     var EDIT_COLS = { name: 1, city: 2, phone: 3, product: 4, qty: 5, total: 6 };
-    var LABELS = { name: 'الاسم', city: 'المدينة / العنوان', phone: 'الهاتف', product: 'المنتج', qty: 'الكمية', total: 'المبلغ', sd: 'بطاقة SD' };
+    var LABELS = { name: 'الاسم', city: 'المدينة - العنوان', phone: 'الهاتف', product: 'المنتج', qty: 'الكمية', total: 'المبلغ', sd: 'بطاقة SD' };
     var diffs = [];
     var writeData = false, writeSd = false;
     Object.keys(EDIT_COLS).forEach(function (k) {
