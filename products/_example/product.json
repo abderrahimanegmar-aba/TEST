@@ -1,0 +1,58 @@
+{
+  "slug": "guard-corps-x",
+  "name": "كاميرا Guard Corps X",
+  "price": 999,
+  "oldPrice": 1299,
+  "sku": "GUARD-CORPS-X",
+  "unit": ["كاميرا", "كاميرات"],
+  "connection": "4G SIM",
+
+  "title": "كاميرا Guard Corps X الشمسية 4G — ثلاث عدسات PTZ | Prumysl",
+  "description": "كاميرا Guard Corps X من Prumysl بـ 999 درهم: ثلاث عدسات PTZ، 15MP، 4G، لوحان شمسيان 16W — توصيل مجاني والدفع عند الاستلام في المغرب.",
+  "keywords": "كاميرا شمسية, كاميرا مراقبة 4G, caméra solaire Maroc, Prumysl",
+
+  "hero": { "image": "hero.jpeg", "alt": "كاميرا Guard Corps X الشمسية 4G — Prumysl" },
+  "headline": "كاميرا مراقبة شمسية **Prumysl Guard Corps X** — 4G، ثلاث عدسات PTZ، 15MP",
+  "subtitle": "3 شاشات حية في **V380 Pro**، مراقبة 360° بلا بلايص عمياء — **توصيل مجاني** و**الدفع عند الاستلام**.",
+
+  "features": {
+    "title": "لماذا تختار Guard Corps X؟",
+    "lead": "كاميرا وحدة تعادل 3 كاميرات — تغطية كاملة 360° بلا كابلات.",
+    "items": [
+      { "image": "f1.jpeg", "title": "3 عدسات PTZ", "text": "كل عدسة بتحكّم منفصل من **V380 Pro**." },
+      { "image": "f2.jpeg", "title": "16W شمسي + 8000mAh", "text": "طاقة مستمرة نهار وليل، 100% لاسلكية." },
+      { "image": "f3.gif", "title": "15MP + زووم 10X", "text": "صور حادّة وتفاصيل واضحة." },
+      { "image": "f4.gif", "title": "4G + رؤية ليلية", "text": "اتصال **4G**، كشف حركة، ومقاومة **IP66**." }
+    ]
+  },
+
+  "video": "https://www.youtube.com/watch?v=2RbKdmDinAY",
+
+  "specs": [
+    ["الدقة", "15MP (3×5MP)"],
+    ["الاتصال", "4G SIM"],
+    ["الطاقة", "لوحان شمسيان 16W + بطارية 8000mAh"],
+    ["المقاومة", "IP66"]
+  ],
+
+  "reviews": [
+    { "name": "أمين من الدار البيضاء", "initials": "أ. م", "text": "الكاميرا واعرة بزااف… الزووم ديالها خطير." },
+    { "name": "ياسين من مراكش", "initials": "ي. ب", "text": "التوصيل كان سريع، والصورة واضحة بالليل وبالنهار." }
+  ],
+
+  "gallery": [
+    { "image": "g1.jpeg", "alt": "صورة نهارية" },
+    { "image": "g2.jpeg", "alt": "مراقبة خارجية" },
+    { "image": "g3.jpeg", "alt": "تطبيق V380 Pro" },
+    { "image": "g4.jpeg", "alt": "تفاصيل العدسات" }
+  ],
+
+  "faq": [
+    { "q": "واش الكاميرا فيها مدخل شريحة وكارت ميموار؟", "a": "نعم، فيها SIM 4G وSD/TF Card حتى 128GB." },
+    { "q": "كم تستغرق مدة التوصيل؟", "a": "عادة 24 إلى 48 ساعة لجميع المدن، مع توصيل مجاني والدفع عند الاستلام ✅" }
+  ],
+
+  "retarget": "كاميرا **Prumysl Guard Corps X** — 3 عدسات PTZ، 15MP، 4G.",
+
+  "home": { "tag": "جديد", "text": "3 عدسات PTZ، 15MP، 4G، لوحان شمسيان 16W." }
+}

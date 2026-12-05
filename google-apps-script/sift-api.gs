@@ -32,7 +32,21 @@ var SIFT_LABELS = {
   delivered: 'تم التسليم', returned: 'مرتجع', cancelled: 'ملغى', lost: 'ضائع'
 };
 var SIFT_BEFORE_PICKUP = ['draft', 'pickup_requested', 'pickup_scheduled', 'out_for_pickup', 'pickup_failed'];
-var SIFT_ACTIONS = ['sift_status', 'sift_setup', 'sift_sync', 'sift_push'];
+var SIFT_ACTIONS = ['sift_status', 'sift_setup', 'sift_sync', 'sift_push', 'sift_cities'];
+/** SIFT's cities [latin name, arabic name] for the order forms (kept 6 hours). */
+function siftCities_() {
+  var cache = CacheService.getScriptCache();
+  var c = cache.get('sift_cities');
+  if (c) { try { return { ok: true, cities: JSON.parse(c) }; } catch (err) {} }
+  if (!siftKey_()) return { ok: true, cities: [] };
+  var res = siftFetch_('get', '/cities');
+  if (!res.ok) return { ok: false, error: 'sift', message: siftErrText_(res.error, res.message) };
+  var list = (Object.prototype.toString.call(res.data) === '[object Array]' ? res.data : (res.data && res.data.items) || [])
+    .filter(function (x) { return x && x.name && x.active !== false; })
+    .map(function (x) { return [String(x.name), String(x.nameAr || '')]; });
+  try { cache.put('sift_cities', JSON.stringify(list), 21600); } catch (err) {}
+  return { ok: true, cities: list };
+}
 
 function siftKey_() { return String(PropertiesService.getScriptProperties().getProperty('SIFT_API_KEY') || '').trim(); }
 
@@ -325,6 +339,7 @@ function siftApi_(d, auth) {
   var rt = retApi_(d, auth);   // returns (المرتجعات)
   if (rt) return rt;
   if (SIFT_ACTIONS.indexOf(d.action) < 0) return null;
+  if (d.action === 'sift_cities') return siftCities_();   // order forms (permission checked in adminApi_)
   if (auth.role !== 'admin' && !(d.action === 'sift_push' && adminCan_(auth, 'orders'))) return { ok: false, error: 'forbidden' };
   var props = PropertiesService.getScriptProperties();
   if (d.action === 'sift_status') {

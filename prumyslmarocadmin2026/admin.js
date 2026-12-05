@@ -29,7 +29,7 @@
   };
   const SOURCES = {
     moka: 'صفحة موكا', 'moka-pro-max': 'صفحة موكا برو ماكس', saqr: 'صفحة الصقر', 'guard-corps': 'صفحة GUARD CORPS',
-    projectors: 'صفحة البروجيكتورات', PE: 'صفحة البانس', website: 'الموقع',
+    projectors: 'صفحة البروجيكتورات', PE: 'صفحة البانس', website: 'الموقع', 'sprayer-pro': 'صفحة المرش الكهربائي', 'petrol-sprayer': 'صفحة مرش البنزين',
     'manual-whatsapp': 'طلب يدوي · واتساب', 'manual-phone': 'طلب يدوي · هاتف', 'manual-shop': 'طلب يدوي · المحل', 'manual-other': 'طلب يدوي'
   };
   const TZ = 'Africa/Casablanca';
@@ -80,7 +80,22 @@
   function readSeen() { try { const v = JSON.parse(localStorage.getItem(LS_SEEN) || 'null'); return v && typeof v.ts === 'number' ? v : null; } catch (e) { return null; } }
   function saveSeen() { try { localStorage.setItem(LS_SEEN, JSON.stringify(S.seen)); } catch (e) {} }
   const storeOf = (id) => STORES.find((s) => s.id === id);
-  const srcLabel = (s) => SOURCES[s] || s || '—';
+  const srcLabel = (s) => SOURCES[s] || (s ? (/^[a-z0-9-]+$/i.test(s) ? 'صفحة ' + s : s) : '—');
+  // who confirmed / shipped / added the order, read from its history (admin changes carry no name)
+  function handledBy(o) {
+    const h = o.hist || [], who = (x) => x.who || (x.by === 'sift' ? 'SIFT' : 'المدير');
+    const last = (st) => { for (let i = h.length - 1; i >= 0; i--) if (h[i].to === st) return h[i]; return null; };
+    const added = h.map((x) => (/أضافه (.+)$/.exec(x.note || '') || [])[1]).filter(Boolean)[0] || '';
+    const c = last('مؤكد'), sh = last('تم الشحن');
+    const fmt = (x) => x ? esc(who(x)) + ' · <bdi dir="ltr">' + esc(x.at) + '</bdi>' : '';
+    return { added: esc(added), confirmed: fmt(c), shipped: fmt(sh) };
+  }
+  const adLabel = (o) => o.ad || (/^manual-/.test(o.source || '') ? '' : o.source ? 'غير معروف (طلب قديم)' : '');
+  function sourceCard(o) {
+    const b = handledBy(o);
+    const rows = [['الصفحة / القناة', '<bdi>' + esc(srcLabel(o.source)) + '</bdi>'], ['الإعلان', o.ad ? '<bdi dir="ltr">' + esc(o.ad) + '</bdi>' : esc(adLabel(o))], ['أضافه', b.added], ['أكّده', b.confirmed], ['شحنه', b.shipped]].filter((r) => r[1]);
+    return '<div class="d-card src-card"><span class="d-h">مصدر الطلب</span>' + rows.map((r) => '<div class="d-row"><span class="muted">' + r[0] + '</span><span>' + r[1] + '</span></div>').join('') + '</div>';
+  }
 
   // ---------- API ----------
   class ApiError extends Error { constructor(code, data) { super(code); this.code = code; this.data = data || {}; } }
@@ -383,7 +398,7 @@
     if (S.to && (!o.day || o.day > S.to)) return false;
     if (S.q) {
       const q = norm(S.q), qd = digits(S.q);
-      const hay = norm([o.id, o.name, o.city, o.product, o.note, srcLabel(o.source), o.source].join(' '));
+      const hay = norm([o.id, o.name, o.city, o.product, o.note, srcLabel(o.source), o.source, o.ad].join(' '));
       const words = q.split(/\s+/).filter(Boolean);
       const textOk = words.every((w) => hay.indexOf(w) >= 0);
       const telOk = qd.length >= 3 && /^[\d\s+().-]+$/.test(S.q) && (digits(o.phone).indexOf(qd) >= 0 || wa212(o.phone).indexOf(qd) >= 0);
@@ -475,7 +490,7 @@
     return '<tr data-id="' + esc(keyOf(o)) + '" class="' + (isNew(o) ? 'is-new' : '') + (S.open === keyOf(o) ? ' is-open' : '') + '" tabindex="0">' +
       '<td class="c-id"><bdi>' + esc(o.id) + '</bdi>' + (isNew(o) ? '<span class="new-tag">جديد</span>' : '') + '<span class="c-date-m" dir="ltr">' + esc(o.recu) + '</span></td>' +
       '<td class="c-date"><span dir="ltr">' + esc(o.recu) + '</span></td>' +
-      '<td class="c-name">' + esc(o.name || '—') + '</td>' +
+      '<td class="c-name">' + esc(o.name || '—') + '<small class="c-src">' + esc(srcLabel(o.source)) + (o.ad ? ' · ' + esc(o.ad) : '') + '</small></td>' +
       '<td class="c-tel"><span dir="ltr">' + esc(o.phone) + '</span></td>' +
       '<td class="c-city">' + esc(o.city || '—') + '</td>' +
       '<td class="c-art"><span>' + esc(o.product) + (o.qty > 1 ? ' <em>× ' + esc(o.qty) + '</em>' : '') + (o.sd ? ' <i class="sd-tag">+ SD</i>' : '') + '</span></td>' +
@@ -540,7 +555,7 @@
     if (storeId === 'pe' && !list.length) return [{ name: 'بانس', price: 269 }];
     return list;
   }
-  const findItem = (storeId, name) => catalogFor(storeId).find((p) => same(p.name, name));
+  const findItem = (storeId, name) => catalogFor(storeId).find((p) => same(p.name, name)) || S.catalog.find((p) => same(p.name, name));
   // datalist: catalog products with their price first, then other names already used in this store's orders
   function productOptions(storeId) {
     const cat = catalogFor(storeId);
@@ -581,6 +596,83 @@
     if (h && s) h.textContent = 'سيُرسل إلى SIFT الخاص بـ ' + ((storeOf(s.value) || {}).label || '') + ' عند التأكيد.';
   }
 
+  // ---------- city (SIFT's list) + address: saved together as « City - address », as SIFT reads it ----------
+  S.cities = null;
+  async function loadCities() {
+    if (S.cities) return S.cities;
+    const st = STORES.find((s) => S.tokens[s.id]);
+    if (!st) return [];
+    try { const d = await api(st, 'sift_cities'); S.cities = d.cities || []; } catch (e) { S.cities = null; return []; }
+    return S.cities;
+  }
+  const capCity = (n) => String(n || '').replace(/(^|[\s-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+  const cityOptions = () => (S.cities || []).map((c) => '<option value="' + esc(capCity(c[0]) + (c[1] ? ' — ' + c[1] : '')) + '"></option>').join('');
+  // the typed or picked city → SIFT's latin name (when it is one of SIFT's cities)
+  function canonCity(t) {
+    const v = String(t || '').split(' — ')[0].replace(/\s+/g, ' ').trim();
+    const k = norm(v).toLowerCase();
+    const hit = (S.cities || []).find((c) => norm(c[0]).toLowerCase() === k || (c[1] && norm(c[1]) === norm(v)));
+    return hit ? capCity(hit[0]) : v;
+  }
+  const knownCity = (t) => !!(S.cities || []).find((c) => norm(capCity(c[0])) === norm(canonCity(t)));
+  function splitCity(text) {
+    const s = String(text || ''); const i = s.indexOf(' - ');
+    return i < 0 ? [s.trim(), ''] : [s.slice(0, i).trim(), s.slice(i + 3).trim()];
+  }
+  const joinCity = (city, addr) => { const c = canonCity(city), a = String(addr || '').replace(/\s+/g, ' ').trim(); return c && a ? c + ' - ' + a : c || a; };
+  function cityHint(f, id) {
+    const inp = f.querySelector('#' + id), h = f.querySelector('#' + id + 'Hint');
+    if (!inp || !h) return;
+    h.textContent = !inp.value.trim() || !S.cities || !S.cities.length ? '' : knownCity(inp.value) ? '✓ مدينة معروفة عند SIFT' : '⚠ غير موجودة في قائمة SIFT — اختر من القائمة حتى لا يُرفض الطلب';
+    h.className = 'muted city-hint' + (inp.value.trim() && S.cities && S.cities.length && !knownCity(inp.value) ? ' warn' : '');
+  }
+  function fillCities(f) {
+    loadCities().then(() => { const dl = f && f.querySelector('#cityList'); if (dl) dl.innerHTML = cityOptions(); });
+  }
+
+  // ---------- dropdown with search (city, product): the same on every phone and browser ----------
+  let combo = null;   // { inp, items, idx, box }
+  function comboList(inp) {
+    if (inp.dataset.combo === 'city') return (S.cities || []).map((c) => ({ value: capCity(c[0]), sub: c[1] || '' }));
+    const f = inp.closest('form'), sel = f && f.querySelector('#mStore');
+    const sid = f && f.id === 'editForm' ? (byId(S.editing) || {}).store : sel ? sel.value : (STORES.find((x) => S.tokens[x.id]) || {}).id;
+    // manual order: every product of « المنتجات » (picking بانس switches the store by itself); editing: the order's store
+    const cat = f && f.id === 'manualForm' ? S.catalog.filter((p) => p.name) : catalogFor(sid);
+    return cat.map((p) => ({ value: p.name, sub: p.price ? num(p.price) + ' درهم' : '' }));
+  }
+  function comboOpen(inp, filter) {
+    const q = filter ? norm(inp.value).toLowerCase().replace(/\s+/g, ' ').trim() : '';
+    const all = comboList(inp);
+    const items = (q ? all.filter((x) => norm(x.value + ' ' + x.sub).toLowerCase().indexOf(q) >= 0) : all).slice(0, 80);
+    let box = inp.parentNode.querySelector('.combo-box');
+    if (!box) { box = document.createElement('div'); box.className = 'combo-box'; box.setAttribute('role', 'listbox'); inp.parentNode.appendChild(box); }
+    combo = { inp: inp, items: items, idx: items.length ? 0 : -1, box: box };
+    inp.setAttribute('aria-expanded', 'true');
+    box.innerHTML = items.length
+      ? items.map((x, i) => '<button type="button" tabindex="-1" class="combo-item' + (i === 0 ? ' on' : '') + '" data-i="' + i + '" role="option"><b>' + esc(x.value) + '</b>' + (x.sub ? '<small>' + esc(x.sub) + '</small>' : '') + '</button>').join('')
+      : '<div class="combo-empty">' + (!S.catalog.length ? 'جارٍ تحميل المنتجات…' : 'لا يوجد هذا المنتج في «المنتجات» — يمكنك الكتابة يدوياً') + '</div>';
+    box.hidden = false;
+  }
+  function comboClose() {
+    if (!combo) return;
+    combo.box.hidden = true; combo.inp.setAttribute('aria-expanded', 'false'); combo = null;
+  }
+  function comboPick(i) {
+    if (!combo || !combo.items[i]) return;
+    const inp = combo.inp;
+    inp.value = combo.items[i].value;
+    comboClose();
+    inp.dataset.picking = '1';
+    inp.dispatchEvent(new Event('input', { bubbles: true }));   // amount, store switch, city check…
+    delete inp.dataset.picking;
+  }
+  function comboMove(d) {
+    if (!combo || !combo.items.length) return;
+    combo.idx = (combo.idx + d + combo.items.length) % combo.items.length;
+    combo.box.querySelectorAll('.combo-item').forEach((b, i) => b.classList.toggle('on', i === combo.idx));
+    const on = combo.box.querySelector('.combo-item.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+  }
+
   // ---------- manual order (WhatsApp / phone / shop) ----------
   function manualFormHtml() {
     const stores = STORES.filter((s) => S.tokens[s.id]);
@@ -591,8 +683,9 @@
         (stores.length > 1 ? fld('mStore', 'المتجر', '<select id="mStore">' + stores.map((s) => '<option value="' + s.id + '">' + esc(s.label) + '</option>').join('') + '</select><small class="muted" id="mStoreHint"></small>', 1) : '') +
         fld('mName', 'الاسم', '<input id="mName" maxlength="120" autocomplete="off">') +
         fld('mPhone', 'الهاتف *', '<input id="mPhone" dir="ltr" inputmode="tel" maxlength="16" autocomplete="off" placeholder="06XXXXXXXX">') +
-        fld('mCity', 'المدينة / العنوان', '<textarea id="mCity" rows="2" maxlength="300"></textarea>', 1) +
-        fld('mProduct', 'المنتج *', '<input id="mProduct" list="mProducts" maxlength="200" autocomplete="off"><datalist id="mProducts">' + productOptions(first) + '</datalist>', 1) +
+        fld('mCity', 'المدينة', '<input id="mCity" maxlength="80" autocomplete="off" placeholder="مثال: Agadir">') +
+        fld('mAddr', 'العنوان', '<input id="mAddr" maxlength="220" autocomplete="off" placeholder="الحي، الشارع، الرقم">') +
+        fld('mProduct', 'المنتج *', '<input id="mProduct" data-combo="product" maxlength="200" autocomplete="off"><datalist id="mProducts">' + productOptions(first) + '</datalist>', 1) +
         fld('mQty', 'الكمية', '<input id="mQty" type="number" min="1" max="999" step="1" value="1" inputmode="numeric" dir="ltr">') +
         fld('mTotal', 'المبلغ الإجمالي (درهم) *', '<input id="mTotal" type="number" min="0" step="1" inputmode="decimal" dir="ltr">') +
         fld('mSource', 'مصدر الطلب', '<select id="mSource"><option value="whatsapp">واتساب</option><option value="phone">هاتف</option><option value="shop">المحل</option><option value="other">آخر</option></select>') +
@@ -630,7 +723,7 @@
     errEl.hidden = true; btn.disabled = true; btn.textContent = 'جارٍ الحفظ…';
     try {
       const d = await api(storeOf(storeId), 'order_add', {
-        name: v('mName').trim(), phone: phone, city: v('mCity').replace(/\s+/g, ' ').trim(), product: v('mProduct').replace(/\s+/g, ' ').trim(),
+        name: v('mName').trim(), phone: phone, city: joinCity(v('mCity'), v('mAddr')), product: v('mProduct').replace(/\s+/g, ' ').trim(),
         qty: qty, total: total, sd: (f.querySelector('input[name="mSd"]:checked') || {}).value === '1',
         source: v('mSource'), status: v('mStatus'), note: v('mNote').trim()
       });
@@ -698,8 +791,9 @@
       '<div class="egrid">' +
         fld('edName', 'الاسم', '<input id="edName" maxlength="120" autocomplete="off" value="' + esc(o.name) + '">') +
         fld('edPhone', 'الهاتف', '<input id="edPhone" dir="ltr" inputmode="tel" maxlength="16" autocomplete="off" value="' + esc(o.phone) + '">') +
-        fld('edCity', 'المدينة / العنوان', '<textarea id="edCity" rows="2" maxlength="300">' + esc(o.city) + '</textarea>', 1) +
-        fld('edProduct', 'المنتج', '<input id="edProduct" list="edProducts" maxlength="200" autocomplete="off" value="' + esc(o.product) + '"><datalist id="edProducts">' + productOptions(o.store) + '</datalist>', 1) +
+        fld('edCity', 'المدينة', '<input id="edCity" maxlength="80" autocomplete="off" value="' + esc(splitCity(o.city)[0]) + '">') +
+        fld('edAddr', 'العنوان', '<input id="edAddr" maxlength="220" autocomplete="off" value="' + esc(splitCity(o.city)[1]) + '" placeholder="الحي، الشارع، الرقم">') +
+        fld('edProduct', 'المنتج', '<input id="edProduct" data-combo="product" maxlength="200" autocomplete="off" value="' + esc(o.product) + '"><datalist id="edProducts">' + productOptions(o.store) + '</datalist>', 1) +
         fld('edQty', 'الكمية', '<input id="edQty" type="number" min="1" max="999" step="1" inputmode="numeric" dir="ltr" value="' + esc(o.qty) + '">') +
         fld('edTotal', 'المبلغ الإجمالي (درهم)', '<input id="edTotal" type="number" min="0" step="1" inputmode="decimal" dir="ltr" value="' + esc(o.total) + '">') +
       '</div>' +
@@ -722,6 +816,7 @@
         '<div class="d-contact"><a class="btn btn-white" href="tel:' + esc(tel) + '">اتصال</a>' +
         '<a class="btn btn-wa" target="_blank" rel="noopener noreferrer" href="https://wa.me/' + esc(wa212(o.phone)) + '?text=' + encodeURIComponent(waText(o)) + '">واتساب</a>' +
         '<button type="button" class="btn btn-ghost" data-copy="' + esc(o.phone) + '">نسخ الرقم</button></div></div>' +
+      sourceCard(o) +
       siftCard(o) +
       '<div class="d-card"><span class="d-h">الحالة</span><div class="d-status">' +
         STATUSES.map((s) => '<button type="button" class="sbtn' + (s === o.status ? ' on' : '') + '" data-k="' + SKEY[s] + '" data-to="' + esc(s) + '" aria-pressed="' + (s === o.status) + '"' + (S.pending[keyOf(o)] ? ' disabled' : '') + '>' + esc(s) + '</button>').join('') +
@@ -804,7 +899,7 @@
     const val = (id) => f.querySelector('#' + id).value;
     const showErr = (m, id) => { err.hidden = false; err.textContent = m; if (id) f.querySelector('#' + id).focus(); };
     const v = {
-      name: val('edName').replace(/\s+/g, ' ').trim(), city: val('edCity').replace(/\s+/g, ' ').trim(), phone: normPhone(val('edPhone')),
+      name: val('edName').replace(/\s+/g, ' ').trim(), city: joinCity(val('edCity'), val('edAddr')), phone: normPhone(val('edPhone')),
       product: val('edProduct').replace(/\s+/g, ' ').trim(), qty: parseInt(val('edQty'), 10), total: parseFloat(String(val('edTotal')).replace(',', '.')),
       sd: (f.querySelector('input[name="edSd"]:checked') || {}).value === '1'
     };
@@ -877,8 +972,8 @@
   function exportCsv() {
     const list = filtered().list;
     if (!list.length) { toast('لا يوجد ما يُصدَّر', true); return; }
-    const head = ['تاريخ الاستلام', 'رقم الطلب', 'الاسم', 'الهاتف', 'المدينة', 'المنتج', 'بطاقة SD', 'الكمية', 'المبلغ (درهم)', 'الحالة', 'ملاحظة داخلية', 'آخر تحديث', 'المصدر', 'المتجر'];
-    const lines = [head].concat(list.map((o) => [o.recu, o.id, o.name, o.phone, o.city, o.product, o.sd ? 'نعم' : 'لا', o.qty, o.total, o.status, o.note, o.updated, srcLabel(o.source), (storeOf(o.store) || {}).label || '']));
+    const head = ['تاريخ الاستلام', 'رقم الطلب', 'الاسم', 'الهاتف', 'المدينة', 'المنتج', 'بطاقة SD', 'الكمية', 'المبلغ (درهم)', 'الحالة', 'ملاحظة داخلية', 'آخر تحديث', 'المصدر', 'الإعلان', 'المتجر'];
+    const lines = [head].concat(list.map((o) => [o.recu, o.id, o.name, o.phone, o.city, o.product, o.sd ? 'نعم' : 'لا', o.qty, o.total, o.status, o.note, o.updated, srcLabel(o.source), o.ad || '', (storeOf(o.store) || {}).label || '']));
     const csv = '﻿' + lines.map((r) => r.map(csvCell).join(';')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -926,6 +1021,26 @@
     if (e.target.closest('[data-sift-push]') && S.open) return siftPush(S.open);
   });
   el.drawer.addEventListener('input', onFormInput);
+  // dropdowns
+  el.drawer.addEventListener('focusin', (e) => {
+    const t = e.target;
+    if (!t.dataset || !t.dataset.combo) return;
+    comboOpen(t, false);
+    if (t.dataset.combo === 'city' && !S.cities) loadCities().then(() => { if (combo && combo.inp === t) comboOpen(t, false); });
+    if (t.dataset.combo === 'product' && !S.catalog.length) loadCatalog().then(() => { if (combo && combo.inp === t) comboOpen(t, false); });
+  });
+  el.drawer.addEventListener('input', (e) => { if (e.target.dataset && e.target.dataset.combo && !e.target.dataset.picking) comboOpen(e.target, true); });
+  el.drawer.addEventListener('click', (e) => { const t = e.target; if (t.dataset && t.dataset.combo && !combo) comboOpen(t, false); });
+  el.drawer.addEventListener('focusout', (e) => { if (combo && e.target === combo.inp) setTimeout(() => { if (combo && document.activeElement !== combo.inp) comboClose(); }, 150); });
+  el.drawer.addEventListener('mousedown', (e) => { const b = e.target.closest('.combo-item'); if (b) { e.preventDefault(); comboPick(Number(b.dataset.i)); } });
+  el.drawer.addEventListener('keydown', (e) => {
+    if (!combo || e.target !== combo.inp) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); comboMove(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); comboMove(-1); }
+    else if (e.key === 'Enter' && combo.idx >= 0 && combo.items.length) { e.preventDefault(); comboPick(combo.idx); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); comboClose(); }
+    else if (e.key === 'Tab') comboClose();
+  });
   el.drawer.addEventListener('change', (e) => { if (e.target.id === 'mStore') onFormInput(e); });
   el.drawer.addEventListener('change', (e) => {
     const r = e.target.closest('input[type="radio"]'); if (!r || !S.open) return;
