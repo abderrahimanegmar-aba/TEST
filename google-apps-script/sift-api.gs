@@ -460,7 +460,8 @@ function retReceived_(sh) {
   var last = sh.getLastRow();
   if (last < 2) return out;
   sh.getRange(2, 1, last - 1, RET_HEAD.length).getValues().forEach(function (r, i) {
-    var e = { row: i + 2, at: r[8] instanceof Date ? Utilities.formatDate(r[8], ADMIN_TZ, 'dd/MM/yyyy HH:mm') : String(r[8] || ''), by: String(r[9] || ''), stock: String(r[10] || '') };
+    var e = { row: i + 2, at: r[8] instanceof Date ? Utilities.formatDate(r[8], ADMIN_TZ, 'dd/MM/yyyy HH:mm') : String(r[8] || ''), by: String(r[9] || ''), stock: String(r[10] || ''),
+      data: { tracking: String(r[0] || ''), id: String(r[1] || ''), name: String(r[2] || ''), phone: String(r[3] || ''), city: String(r[4] || ''), product: String(r[5] || ''), total: Number(r[6]) || 0, label: String(r[7] || '') } };
     if (retNorm_(r[0])) out[retNorm_(r[0])] = e;
     if (retNorm_(r[1]) && !out[retNorm_(r[1])]) out[retNorm_(r[1])] = e;
   });
@@ -537,7 +538,74 @@ function retList_(fresh) {
     if (adminStatus_(r[ADMIN_COL.status - 1]) !== 'مرتجع' && RET_SIFT.indexOf(s.status) < 0) return;
     add({ siftId: s.id || '', tracking: s.tracking || '', sift: s.status || '', at: s.statusAt || adminFmt_(r[ADMIN_COL.updated - 1]) }, i);
   });
+  // parcels received before SIFT listed them as a return: they are in « Retours », show them under « وصلت »
+  var listed = {};
+  list.forEach(function (e) { [e.tracking, e.id].forEach(function (k) { if (retNorm_(k)) listed[retNorm_(k)] = true; }); });
+  var rows = {};
+  Object.keys(rec).forEach(function (k) { rows[rec[k].row] = rec[k]; });
+  Object.keys(rows).forEach(function (n) {
+    var g = rows[n], x = g.data;
+    if (listed[retNorm_(x.tracking)] || listed[retNorm_(x.id)]) return;
+    list.push({ tracking: x.tracking, id: x.id, name: x.name, phone: x.phone, city: x.city, product: x.product, total: x.total, qty: 1,
+      label: x.label, sift: '', code: x.tracking || x.id, received: { at: g.at, by: g.by }, early: true, linked: false });
+  });
   return { list: list, siftError: sift.error || '' };
+}
+
+/**
+ * A scanned parcel SIFT does not list as a return (yet): the scan means it is in our hands, so find it anyway —
+ * among this store's orders (order number, SIFT tracking or id), then in this store's SIFT account.
+ */
+function retLookup_(code) {
+  var c = retNorm_(code);
+  if (!c) return null;
+  var sheet = adminSheet_();
+  var last = sheet.getLastRow();
+  var values = last > 1 ? sheet.getRange(2, 1, last - 1, ADMIN_TOTAL_COLS).getValues() : [];
+  var fromRow = function (i, base) {
+    var r = values[i], s = siftState_(r[SIFT_COL - 1]);
+    var e = base || {};
+    e.tracking = e.tracking || s.tracking || ''; e.siftId = e.siftId || s.id || ''; e.sift = e.sift || s.status || '';
+    e.id = String(r[ADMIN_COL.id - 1] || ''); e.row = i + 2; e.status = adminStatus_(r[ADMIN_COL.status - 1]);
+    e.name = String(r[1] || '').trim() || e.name || ''; e.phone = String(r[3] || '').trim() || e.phone || ''; e.city = String(r[2] || '').trim() || e.city || '';
+    e.product = String(r[4] || '').trim() || e.product || ''; e.qty = Math.max(1, parseInt(r[5], 10) || 1);
+    var t = parseFloat(String(r[6] == null ? '' : r[6]).replace(',', '.')); e.total = isNaN(t) ? (e.total || 0) : t;
+    e.linked = true;
+    return e;
+  };
+  var rowOf = function (keys) {
+    for (var i = 0; i < values.length; i++) {
+      if (adminIsEmptyRow_(values[i])) continue;
+      var s = siftState_(values[i][SIFT_COL - 1]);
+      var own = [values[i][ADMIN_COL.id - 1], s.tracking, s.id].map(retNorm_);
+      if (keys.some(function (k) { return k && own.indexOf(k) >= 0; })) return i;
+    }
+    return -1;
+  };
+  var e = null;
+  var i = rowOf([c]);
+  if (i >= 0) e = fromRow(i, {});
+  else if (siftKey_()) {
+    var res = siftFetch_('get', '/orders?limit=20&search=' + encodeURIComponent(code));
+    var hit = res.ok ? ((res.data && res.data.items) || []).filter(function (o) { return [o.trackingNumber, o.customOrderNo, o.id].map(retNorm_).indexOf(c) >= 0; })[0] : null;
+    if (hit) {
+      var ship = hit.shipment || {}, rc = hit.recipient || {};
+      e = { siftId: hit.id, tracking: hit.trackingNumber || '', no: hit.customOrderNo || '', id: hit.customOrderNo || '', name: rc.name || '', phone: rc.phone || '', city: rc.city || hit.catalogCityName || '',
+        product: hit.description || (hit.items || []).map(function (x) { return x.name + (x.quantity > 1 ? ' × ' + x.quantity : ''); }).join(' + '),
+        items: (hit.items || []).map(function (x) { return { name: x.name || '', qty: x.quantity || 1 }; }), qty: 1, total: Math.round(hit.codAmountCents || 0) / 100,
+        sift: ship.status || hit.state || '', linked: false };
+      var j = rowOf([hit.customOrderNo, hit.trackingNumber, hit.id].map(retNorm_));
+      if (j >= 0) e = fromRow(j, e);
+    }
+  }
+  if (!e) return null;
+  e.code = e.tracking || e.id || e.no || '';
+  e.label = e.sift ? (SIFT_LABELS[e.sift] || e.sift) : '';
+  e.early = RET_SIFT.indexOf(e.sift) < 0;   // received before SIFT shows it as a return
+  var rec = retReceived_(retSheet_());
+  var got = rec[retNorm_(e.tracking)] || rec[retNorm_(e.id)];
+  e.received = got ? { at: got.at, by: got.by } : null;
+  return e;
 }
 
 function retFind_(list, code) {
@@ -548,7 +616,7 @@ function retFind_(list, code) {
 
 function retReceive_(d, auth) {
   var who = auth && auth.role !== 'admin' ? auth.name : 'المدير';
-  var e = retFind_(retList_(false).list, d.code) || retFind_(retList_(true).list, d.code);
+  var e = retFind_(retList_(false).list, d.code) || retFind_(retList_(true).list, d.code) || retLookup_(d.code);
   if (!e) return { ok: false, error: 'ret_unknown' };
   if (e.received) return { ok: true, already: true, ret: e };
   var lock = adminLock_();

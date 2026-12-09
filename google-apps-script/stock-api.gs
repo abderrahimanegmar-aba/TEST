@@ -342,17 +342,28 @@ function stockMatch_(text, products) {
  */
 function stockReturnItems_(list, products) {
   var items = [], missing = [];
+  var sdp = products.filter(function (p) { return p.sd && p.active; })[0];
+  var isSdText = function (t) { return typeof ADMIN_SD_RE !== 'undefined' && ADMIN_SD_RE.test(t); };
+  var exactOf = function (t) {
+    var n = stockNorm_(t);
+    return products.filter(function (p) { return !p.sd && [p.name].concat(String(p.online || '').split(/[\n,;،]+/)).some(function (c) { return stockNorm_(c) === n; }); });
+  };
   (list || []).forEach(function (x) {
+    var name = String(x.name || '').trim();
     var qty = Math.max(1, stockInt_(x.qty) || 1);
-    var isSd = x.sd || (typeof ADMIN_SD_RE !== 'undefined' && ADMIN_SD_RE.test(String(x.name || '')) && !stockMatchAll_(x.name, products).length);
-    if (isSd) {
-      var sdp = products.filter(function (p) { return p.sd && p.active; })[0];
-      if (sdp) items.push({ id: sdp.id, qty: qty }); else missing.push(String(x.name || 'SD'));
-      return;
-    }
-    var m = stockMatchAll_(x.name, products);
-    if (!m.length) { if (String(x.name || '').trim()) missing.push(String(x.name)); return; }
-    m.forEach(function (p) { items.push({ id: p.id, qty: qty }); });
+    // parcels described by hand on SIFT's website: « 2Guard Corps+sd », « Guard Corps x2 »…
+    var lead = name.match(/^(\d{1,2})\s*[x×*]?\s*(?=\D)/i), tail = name.match(/\s*[x×*]\s*(\d{1,2})\s*$/i);
+    if (lead) { qty = qty * Math.max(1, Number(lead[1])); name = name.slice(lead[0].length); }
+    else if (tail) { qty = qty * Math.max(1, Number(tail[1])); name = name.slice(0, tail.index); }
+    if (x.sd) { if (sdp) items.push({ id: sdp.id, qty: qty }); else missing.push(name || 'SD'); return; }
+    var whole = exactOf(name);                      // a product or bundle named exactly like this
+    var parts = whole.length ? [name] : name.split(/\s*\+\s*/).filter(Boolean);
+    parts.forEach(function (part) {
+      var m = whole.length ? whole : stockMatchAll_(part, products);
+      if (!m.length && isSdText(part)) { if (sdp) items.push({ id: sdp.id, qty: qty }); else missing.push(part); return; }
+      if (!m.length) { missing.push(part); return; }
+      m.forEach(function (p) { items.push({ id: p.id, qty: qty }); });
+    });
   });
   return { items: items, missing: missing };
 }
